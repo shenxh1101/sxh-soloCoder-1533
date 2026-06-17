@@ -141,23 +141,33 @@ export function exportInventoryToCSV(
   const checkDateStr = batch ? formatDateTime(batch.checkedAt) : "";
   const exportDateStr = formatDateTime(new Date().toISOString());
 
-  const csvContent =
-    "\ufeff" +
-    `"===== 服装店盘点报告 =====\n"` +
-    `"盘点批次:","${batchId}"\n` +
-    `"盘点时间:","${checkDateStr}"\n` +
-    `"导出时间:","${exportDateStr}"\n` +
-    `\n` +
-    `"===== 汇总统计 =====\n"` +
-    `"盘点商品总数:","${summary.total}件"\n` +
-    `"账实相符:","${summary.match}件，金额 ¥${matchAmount.toFixed(2)}"\n` +
-    `"盘盈:","${summary.over}项，${summary.overQty}件，金额 +¥${overAmount.toFixed(2)}"\n` +
-    `"盘亏:","${summary.short}项，${summary.shortQty}件，金额 -¥${shortAmount.toFixed(2)}"\n` +
-    `"净差异:","${totalDiff > 0 ? "+" : ""}${totalDiff}件，金额 ${totalDiffAmount > 0 ? "+" : ""}¥${totalDiffAmount.toFixed(2)}"\n` +
-    `"相符率:","${summary.total > 0 ? ((summary.match / summary.total) * 100).toFixed(1) : 0}%"\n` +
-    `\n` +
-    `"===== 盘点明细 =====\n"` +
-    `${headers.join(",")}\n${rows.join("\n")}`;
+  const titleReport = "===== 服装店盘点报告 =====";
+  const titleSummary = "===== 汇总统计 =====";
+  const titleDetail = "===== 盘点明细 =====";
+
+  const csvLines: string[] = [];
+
+  csvLines.push(`"${titleReport}"\n`);
+  csvLines.push(`\n`);
+  csvLines.push(`"盘点批次","${batchId}"\n`);
+  csvLines.push(`"盘点时间","${checkDateStr}"\n`);
+  csvLines.push(`"导出时间","${exportDateStr}"\n`);
+  csvLines.push(`\n`);
+  csvLines.push(`"${titleSummary}"\n`);
+  csvLines.push(`\n`);
+  csvLines.push(`"盘点商品总数","${summary.total}件"\n`);
+  csvLines.push(`"账实相符","${summary.match}件，金额 ¥${matchAmount.toFixed(2)}"\n`);
+  csvLines.push(`"盘盈","${summary.over}项，${summary.overQty}件，金额 +¥${overAmount.toFixed(2)}"\n`);
+  csvLines.push(`"盘亏","${summary.short}项，${summary.shortQty}件，金额 -¥${shortAmount.toFixed(2)}"\n`);
+  csvLines.push(`"净差异","${totalDiff > 0 ? "+" : ""}${totalDiff}件，金额 ${totalDiffAmount > 0 ? "+" : ""}¥${totalDiffAmount.toFixed(2)}"\n`);
+  csvLines.push(`"相符率","${summary.total > 0 ? ((summary.match / summary.total) * 100).toFixed(1) : 0}%"\n`);
+  csvLines.push(`\n`);
+  csvLines.push(`"${titleDetail}"\n`);
+  csvLines.push(`\n`);
+  csvLines.push(`${headers.join(",")}\n`);
+  rows.forEach((row) => csvLines.push(`${row}\n`));
+
+  const csvContent = "\ufeff" + csvLines.join("");
 
   const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8" });
   const url = URL.createObjectURL(blob);
@@ -207,6 +217,7 @@ export function getStockSourceLabel(source: StockAdjustmentSource): string {
     sale: "销售出库",
     sale_cancel: "撤销销售",
     inventory: "盘点调整",
+    purchase: "进货入库",
   };
   return labels[source];
 }
@@ -218,6 +229,7 @@ export function getStockSourceColor(source: StockAdjustmentSource): string {
     sale: "bg-accent-100 text-accent-700",
     sale_cancel: "bg-teal-100 text-teal-700",
     inventory: "bg-indigo-100 text-indigo-700",
+    purchase: "bg-emerald-100 text-emerald-700",
   };
   return colors[source];
 }

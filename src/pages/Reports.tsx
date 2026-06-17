@@ -17,6 +17,9 @@ import {
   ArrowDownRight,
   Minus,
   GitCompare,
+  ShoppingCart,
+  Clock,
+  AlertCircle,
 } from "lucide-react";
 import { useStore } from "@/store";
 import PageHeader from "@/components/PageHeader";
@@ -36,10 +39,14 @@ import {
   cn,
 } from "@/lib/utils";
 
+const SAFE_STOCK_DAYS = 7;
+const DAYS_FOR_AVERAGE = 30;
+
 export default function Reports() {
   const { products, sales, inventoryRecords } = useStore();
   const [selectedMonth, setSelectedMonth] = useState(getMonthKey(new Date()));
   const [selectedBatch, setSelectedBatch] = useState<string>("all");
+  const [restockCategoryFilter, setRestockCategoryFilter] = useState<string>("all");
 
   const monthOptions = generateMonthOptions(12);
 
@@ -255,6 +262,72 @@ export default function Reports() {
   }, [filteredSales, products]);
 
   const lowStockProducts = products.filter((p) => p.stock <= 5).sort((a, b) => a.stock - b.stock);
+
+  const restockAdvice = useMemo(() => {
+    const now = new Date();
+    const thirtyDaysAgo = new Date(now.getTime() - DAYS_FOR_AVERAGE * 24 * 60 * 60 * 1000);
+    const recentSales = sales.filter(
+      (s) => new Date(s.soldAt).getTime() >= thirtyDaysAgo.getTime()
+    );
+
+    const productSalesMap = new Map<string, number>();
+    recentSales.forEach((s) => {
+      const existing = productSalesMap.get(s.productId) || 0;
+      productSalesMap.set(s.productId, existing + s.quantity);
+    });
+
+    const advice = products
+      .filter((p) => {
+        if (restockCategoryFilter !== "all" && p.category !== restockCategoryFilter) {
+          return false;
+        }
+        return true;
+      })
+      .map((p) => {
+        const qtySold = productSalesMap.get(p.id) || 0;
+        const avgDaily = qtySold / DAYS_FOR_AVERAGE;
+        const daysLeft = avgDaily > 0 ? p.stock / avgDaily : p.stock > 0 ? 999 : 0;
+        const suggestQty =
+          avgDaily > 0
+            ? Math.max(0, Math.ceil(avgDaily * SAFE_STOCK_DAYS * 2 - p.stock))
+            : p.stock === 0
+            ? 5
+            : 0;
+        const status =
+          p.stock === 0
+            ? "out_of_stock"
+            : daysLeft < SAFE_STOCK_DAYS
+            ? "urgent"
+            : daysLeft < SAFE_STOCK_DAYS * 2
+            ? "warning"
+            : "safe";
+
+        return {
+          ...p,
+          qtySold,
+          avgDaily,
+          daysLeft,
+          suggestQty,
+          status,
+        };
+      });
+
+    return advice.sort((a, b) => {
+      const statusOrder = { out_of_stock: 0, urgent: 1, warning: 2, safe: 3 };
+      if (statusOrder[a.status] !== statusOrder[b.status]) {
+        return statusOrder[a.status] - statusOrder[b.status];
+      }
+      return a.daysLeft - b.daysLeft;
+    });
+  }, [products, sales, restockCategoryFilter]);
+
+  const restockSummary = useMemo(() => {
+    const urgent = restockAdvice.filter((a) => a.status === "urgent" || a.status === "out_of_stock");
+    const warning = restockAdvice.filter((a) => a.status === "warning");
+    const safe = restockAdvice.filter((a) => a.status === "safe");
+    const totalSuggest = restockAdvice.reduce((sum, a) => sum + a.suggestQty, 0);
+    return { urgent: urgent.length, warning: warning.length, safe: safe.length, totalSuggest };
+  }, [restockAdvice]);
 
   const pieColors: Record<Size, string> = {
     S: "#10b981",
@@ -607,6 +680,182 @@ export default function Reports() {
             </div>
           )}
         </div>
+      </div>
+
+      <div className="card border-accent-100 bg-gradient-to-br from-accent-50/50 to-white">
+        <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4 mb-5">
+          <div>
+            <h3 className="font-semibold text-slate-800 text-lg flex items-center gap-2">
+              <ShoppingCart className="w-5 h-5 text-accent-600" />
+              补货建议
+            </h3>
+            <p className="text-sm text-slate-500 mt-1">
+              根据近 {DAYS_FOR_AVERAGE} 天销量估算可售天数，安全库存 {SAFE_STOCK_DAYS} 天
+            </p>
+          </div>
+          <div className="flex items-center gap-2 flex-wrap">
+            <div className="flex items-center gap-2">
+              <Filter className="w-4 h-4 text-slate-400" />
+              <select
+                value={restockCategoryFilter}
+                onChange={(e) => setRestockCategoryFilter(e.target.value)}
+                className="input-base w-auto sm:w-32 text-sm !py-1.5"
+              >
+                <option value="all">全部品类</option>
+                {CATEGORIES.map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-5">
+          <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-center">
+            <div className="text-xs text-red-600 font-medium">缺货/紧急</div>
+            <div className="text-2xl font-bold text-red-700 mt-1">
+              {restockSummary.urgent}
+            </div>
+          </div>
+          <div className="p-3 rounded-xl bg-accent-50 border border-accent-200 text-center">
+            <div className="text-xs text-accent-600 font-medium">预警</div>
+            <div className="text-2xl font-bold text-accent-700 mt-1">
+              {restockSummary.warning}
+            </div>
+          </div>
+          <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-center">
+            <div className="text-xs text-emerald-600 font-medium">充足</div>
+            <div className="text-2xl font-bold text-emerald-700 mt-1">
+              {restockSummary.safe}
+            </div>
+          </div>
+          <div className="p-3 rounded-xl bg-primary-50 border border-primary-200 text-center">
+            <div className="text-xs text-primary-600 font-medium">建议补货</div>
+            <div className="text-2xl font-bold text-primary-700 mt-1">
+              {restockSummary.totalSuggest} 件
+            </div>
+          </div>
+        </div>
+
+        {restockAdvice.filter((a) => a.status !== "safe").length === 0 ? (
+          <div className="text-center py-12 text-slate-400 bg-white rounded-xl border border-dashed border-slate-200">
+            <CheckCircle2 className="w-12 h-12 mx-auto mb-3 text-emerald-400" />
+            <p className="font-medium text-slate-500">库存充足，暂无补货需求</p>
+            <p className="text-xs mt-1">所有款式可售天数均超过 {SAFE_STOCK_DAYS * 2} 天</p>
+          </div>
+        ) : (
+          <div className="space-y-2 max-h-[480px] overflow-y-auto pr-2">
+            {restockAdvice
+              .filter((a) => a.status !== "safe")
+              .map((item, idx) => {
+                const isOutOfStock = item.status === "out_of_stock";
+                const isUrgent = item.status === "urgent";
+                const isWarning = item.status === "warning";
+                return (
+                  <div
+                    key={item.id}
+                    className={cn(
+                      "p-3 rounded-xl border transition-colors animate-fade-in",
+                      isOutOfStock && "bg-red-50 border-red-200",
+                      isUrgent && "bg-accent-50 border-accent-200",
+                      isWarning && "bg-yellow-50 border-yellow-200"
+                    )}
+                    style={{ animationDelay: `${idx * 20}ms` }}
+                  >
+                    <div className="flex items-center gap-3">
+                      <div
+                        className={cn(
+                          "w-10 h-10 rounded-xl flex items-center justify-center flex-shrink-0",
+                          isOutOfStock && "bg-red-100",
+                          isUrgent && "bg-accent-100",
+                          isWarning && "bg-yellow-100"
+                        )}
+                      >
+                        {isOutOfStock ? (
+                          <AlertCircle className="w-5 h-5 text-red-600" />
+                        ) : isUrgent ? (
+                          <Clock className="w-5 h-5 text-accent-600" />
+                        ) : (
+                          <AlertTriangle className="w-5 h-5 text-yellow-600" />
+                        )}
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="font-medium text-slate-800 truncate">
+                            {item.name}
+                          </span>
+                          <span className={`badge ${getCategoryColor(item.category)} !text-[10px]`}>
+                            {item.category}
+                          </span>
+                          <span className={`badge ${getSizeColor(item.size)} !text-[10px]`}>
+                            {item.size}
+                          </span>
+                          <span
+                            className={cn(
+                              "badge !text-[10px]",
+                              isOutOfStock && "bg-red-200 text-red-800",
+                              isUrgent && "bg-accent-200 text-accent-800",
+                              isWarning && "bg-yellow-200 text-yellow-800"
+                            )}
+                          >
+                            {isOutOfStock ? "已售罄" : isUrgent ? "紧急补货" : "即将缺货"}
+                          </span>
+                        </div>
+                        <div className="text-xs font-mono text-slate-400 mt-0.5">
+                          {item.sku} · {item.color}
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-3 gap-3 text-center flex-shrink-0">
+                        <div>
+                          <div className="text-[10px] text-slate-500">当前库存</div>
+                          <div
+                            className={cn(
+                              "font-bold",
+                              isOutOfStock && "text-red-600",
+                              isUrgent && "text-accent-600",
+                              isWarning && "text-yellow-600"
+                            )}
+                          >
+                            {item.stock}
+                          </div>
+                        </div>
+                        <div>
+                          <div className="text-[10px] text-slate-500">日均销</div>
+                          <div className="font-bold text-slate-700">
+                            {item.avgDaily.toFixed(1)}
+                          </div>
+                        </div>
+                        <div>
+                          <div className="text-[10px] text-slate-500">可售天数</div>
+                          <div
+                            className={cn(
+                              "font-bold",
+                              isOutOfStock && "text-red-600",
+                              isUrgent && "text-accent-600",
+                              isWarning && "text-yellow-600"
+                            )}
+                          >
+                            {item.daysLeft >= 999 ? "∞" : Math.floor(item.daysLeft)}
+                          </div>
+                        </div>
+                      </div>
+                      <div className="text-right flex-shrink-0 pl-3 border-l border-slate-200">
+                        <div className="text-[10px] text-slate-500">建议补货</div>
+                        <div className="text-xl font-bold text-primary-600">
+                          +{item.suggestQty}
+                        </div>
+                        <div className="text-[10px] text-slate-400 mt-0.5">
+                          近30天销 {item.qtySold} 件
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+          </div>
+        )}
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">

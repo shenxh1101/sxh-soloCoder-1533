@@ -54,7 +54,8 @@ export type StockAdjustmentSource =
   | "product_update"
   | "sale"
   | "sale_cancel"
-  | "inventory";
+  | "inventory"
+  | "purchase";
 
 export interface StockAdjustmentRecord {
   id: string;
@@ -68,6 +69,19 @@ export interface StockAdjustmentRecord {
   change: number;
   createdAt: string;
   referenceId?: string;
+}
+
+export interface PurchaseRecord {
+  id: string;
+  productId: string;
+  sku: string;
+  name: string;
+  quantity: number;
+  costPrice: number;
+  totalAmount: number;
+  supplier: string;
+  remark: string;
+  createdAt: string;
 }
 
 export const CATEGORIES: Category[] = ["T恤", "牛仔裤", "外套", "裙子"];

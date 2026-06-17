@@ -1,6 +1,6 @@
 import { useState, useMemo } from "react";
 import {
-  Shirt, Plus, Search, Edit2, Trash2, Filter, AlertCircle, CheckCircle2, History, ArrowUpRight, ArrowDownRight, Minus
+  Shirt, Plus, Search, Edit2, Trash2, Filter, AlertCircle, CheckCircle2, History, ArrowUpRight, ArrowDownRight, Minus, Package
 } from "lucide-react";
 import { useStore } from "@/store";
 import PageHeader from "@/components/PageHeader";
@@ -13,6 +13,7 @@ import {
   Size,
   Product,
   StockAdjustmentRecord,
+  StockAdjustmentSource,
 } from "@/types";
 import {
   formatPrice,
@@ -35,6 +36,14 @@ interface FormData {
   stock: number;
 }
 
+interface PurchaseFormData {
+  productId: string;
+  quantity: number;
+  costPrice: number;
+  supplier: string;
+  remark: string;
+}
+
 const emptyForm: FormData = {
   sku: "",
   name: "",
@@ -46,8 +55,26 @@ const emptyForm: FormData = {
   stock: 0,
 };
 
+const emptyPurchaseForm: PurchaseFormData = {
+  productId: "",
+  quantity: 1,
+  costPrice: 0,
+  supplier: "",
+  remark: "",
+};
+
+const STOCK_SOURCE_FILTERS: { value: StockAdjustmentSource | "all"; label: string }[] = [
+  { value: "all", label: "全部来源" },
+  { value: "purchase", label: "进货入库" },
+  { value: "sale", label: "销售出库" },
+  { value: "sale_cancel", label: "撤销销售" },
+  { value: "inventory", label: "盘点调整" },
+  { value: "product_update", label: "商品管理" },
+  { value: "product_create", label: "创建商品" },
+];
+
 export default function Products() {
-  const { products, addProduct, updateProduct, deleteProduct, getStockHistoryByProductId } = useStore();
+  const { products, addProduct, updateProduct, deleteProduct, getStockHistoryByProductId, recordPurchase } = useStore();
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [formData, setFormData] = useState<FormData>(emptyForm);
@@ -59,6 +86,12 @@ export default function Products() {
   const [submitError, setSubmitError] = useState<string>("");
   const [historyProduct, setHistoryProduct] = useState<Product | null>(null);
   const [historyRecords, setHistoryRecords] = useState<StockAdjustmentRecord[]>([]);
+  const [historySourceFilter, setHistorySourceFilter] = useState<StockAdjustmentSource | "all">("all");
+  const [historyDateStart, setHistoryDateStart] = useState<string>("");
+  const [historyDateEnd, setHistoryDateEnd] = useState<string>("");
+  const [isPurchaseModalOpen, setIsPurchaseModalOpen] = useState(false);
+  const [purchaseFormData, setPurchaseFormData] = useState<PurchaseFormData>(emptyPurchaseForm);
+  const [purchaseSubmitSuccess, setPurchaseSubmitSuccess] = useState(false);
 
   const checkSkuConflict = (sku: string, excludeId: string | null): boolean => {
     if (!sku.trim()) {
@@ -91,6 +124,38 @@ export default function Products() {
       return matchSearch && matchCategory && matchLowStock;
     });
   }, [products, search, filterCategory, lowStockOnly]);
+
+  const filteredHistoryRecords = useMemo(() => {
+    return historyRecords.filter((r) => {
+      const matchSource = historySourceFilter === "all" || r.source === historySourceFilter;
+      const matchStart =
+        !historyDateStart || r.createdAt.slice(0, 10) >= historyDateStart;
+      const matchEnd =
+        !historyDateEnd || r.createdAt.slice(0, 10) <= historyDateEnd;
+      return matchSource && matchStart && matchEnd;
+    });
+  }, [historyRecords, historySourceFilter, historyDateStart, historyDateEnd]);
+
+  const historyTotals = useMemo(() => {
+    const totalIn = filteredHistoryRecords
+      .filter((r) => r.change > 0)
+      .reduce((sum, r) => sum + r.change, 0);
+    const totalOut = filteredHistoryRecords
+      .filter((r) => r.change < 0)
+      .reduce((sum, r) => sum + Math.abs(r.change), 0);
+    const netChange = totalIn - totalOut;
+    return { totalIn, totalOut, netChange };
+  }, [filteredHistoryRecords]);
+
+  const openPurchaseModal = (product: Product) => {
+    setPurchaseFormData({
+      ...emptyPurchaseForm,
+      productId: product.id,
+      costPrice: product.costPrice,
+    });
+    setPurchaseSubmitSuccess(false);
+    setIsPurchaseModalOpen(true);
+  };
 
   const openAddModal = () => {
     setEditingId(null);
@@ -139,6 +204,27 @@ export default function Products() {
   const handleDelete = (id: string) => {
     if (confirm("确定要删除这个商品吗？")) {
       deleteProduct(id);
+    }
+  };
+
+  const handlePurchaseSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!purchaseFormData.productId || purchaseFormData.quantity <= 0) return;
+
+    const success = recordPurchase({
+      productId: purchaseFormData.productId,
+      quantity: purchaseFormData.quantity,
+      costPrice: purchaseFormData.costPrice,
+      supplier: purchaseFormData.supplier,
+      remark: purchaseFormData.remark,
+    });
+
+    if (success) {
+      setPurchaseSubmitSuccess(true);
+      setTimeout(() => {
+        setIsPurchaseModalOpen(false);
+        setPurchaseSubmitSuccess(false);
+      }, 1500);
     }
   };
 
@@ -261,6 +347,13 @@ export default function Products() {
                     </td>
                     <td className="py-3 px-3">
                       <div className="flex items-center justify-end gap-1">
+                        <button
+                          onClick={() => openPurchaseModal(p)}
+                          className="w-8 h-8 rounded-lg flex items-center justify-center text-slate-500 hover:bg-emerald-50 hover:text-emerald-600 transition-colors"
+                          title="进货入库"
+                        >
+                          <Package className="w-4 h-4" />
+                        </button>
                         <button
                           onClick={() => openHistoryModal(p)}
                           className="w-8 h-8 rounded-lg flex items-center justify-center text-slate-500 hover:bg-slate-100 hover:text-slate-700 transition-colors"
@@ -469,13 +562,151 @@ export default function Products() {
       </Modal>
 
       <Modal
+        isOpen={isPurchaseModalOpen}
+        onClose={() => setIsPurchaseModalOpen(false)}
+        title="进货入库"
+        size="lg"
+      >
+        {(() => {
+          const product = products.find((p) => p.id === purchaseFormData.productId);
+          if (!product) return null;
+
+          return (
+            <form onSubmit={handlePurchaseSubmit} className="space-y-4">
+              {purchaseSubmitSuccess && (
+                <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 flex items-center gap-2 animate-fade-in">
+                  <CheckCircle2 className="w-5 h-5 text-emerald-500 flex-shrink-0" />
+                  <span className="text-sm text-emerald-700 font-medium">入库成功！库存已更新</span>
+                </div>
+              )}
+
+              <div className="p-4 rounded-xl bg-slate-50 border border-slate-200">
+                <div className="flex items-center gap-3 flex-wrap">
+                  <span className="font-mono text-sm bg-slate-800 text-white px-2 py-1 rounded">
+                    {product.sku}
+                  </span>
+                  <span className={`badge ${getCategoryColor(product.category)}`}>
+                    {product.category}
+                  </span>
+                  <span className={`badge ${getSizeColor(product.size)}`}>
+                    {product.size}
+                  </span>
+                  <span className="badge bg-slate-100 text-slate-600">
+                    {product.color}
+                  </span>
+                </div>
+                <h4 className="font-semibold text-slate-800 mt-2">{product.name}</h4>
+                <div className="text-sm text-slate-500 mt-1">
+                  当前库存：<span className="font-bold text-slate-800">{product.stock} 件</span>
+                  <span className="mx-2">·</span>
+                  进价：{formatPrice(product.costPrice)}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <label className="label-base">进货件数 *</label>
+                  <input
+                    type="number"
+                    min="1"
+                    required
+                    value={purchaseFormData.quantity}
+                    onChange={(e) =>
+                      setPurchaseFormData({
+                        ...purchaseFormData,
+                        quantity: parseInt(e.target.value) || 1,
+                      })
+                    }
+                    className="input-base"
+                  />
+                </div>
+                <div>
+                  <label className="label-base">进货单价 (元) *</label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    required
+                    value={purchaseFormData.costPrice}
+                    onChange={(e) =>
+                      setPurchaseFormData({
+                        ...purchaseFormData,
+                        costPrice: parseFloat(e.target.value) || 0,
+                      })
+                    }
+                    className="input-base"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="label-base">供应商</label>
+                <input
+                  type="text"
+                  value={purchaseFormData.supplier}
+                  onChange={(e) =>
+                    setPurchaseFormData({ ...purchaseFormData, supplier: e.target.value })
+                  }
+                  placeholder="如：XX服装厂、XX批发市场"
+                  className="input-base"
+                />
+              </div>
+
+              <div>
+                <label className="label-base">备注</label>
+                <textarea
+                  value={purchaseFormData.remark}
+                  onChange={(e) =>
+                    setPurchaseFormData({ ...purchaseFormData, remark: e.target.value })
+                  }
+                  placeholder="选填，如：首次合作、促销进货等"
+                  rows={2}
+                  className="input-base resize-none"
+                />
+              </div>
+
+              <div className="p-3 rounded-lg bg-primary-50 border border-primary-200">
+                <div className="text-sm">
+                  <span className="text-slate-600">入库后库存：</span>
+                  <span className="font-bold text-primary-700">
+                    {product.stock + purchaseFormData.quantity} 件
+                  </span>
+                  <span className="mx-2">·</span>
+                  <span className="text-slate-600">合计金额：</span>
+                  <span className="font-bold text-primary-700">
+                    {formatPrice(purchaseFormData.quantity * purchaseFormData.costPrice)}
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex justify-end gap-3 pt-4 border-t border-slate-200">
+                <button
+                  type="button"
+                  onClick={() => setIsPurchaseModalOpen(false)}
+                  className="btn-outline"
+                >
+                  取消
+                </button>
+                <button type="submit" className="btn-primary">
+                  确认入库
+                </button>
+              </div>
+            </form>
+          );
+        })()}
+      </Modal>
+
+      <Modal
         isOpen={historyProduct !== null}
         onClose={() => {
           setHistoryProduct(null);
           setHistoryRecords([]);
+          setHistorySourceFilter("all");
+          setHistoryDateStart("");
+          setHistoryDateEnd("");
         }}
         title="库存变动历史"
-        size="lg"
+        size="xl"
       >
         {historyProduct && (
           <div className="space-y-4">
@@ -504,14 +735,96 @@ export default function Products() {
               </div>
             </div>
 
-            {historyRecords.length === 0 ? (
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-center">
+                <div className="text-xs text-emerald-600 font-medium">筛选范围内入库</div>
+                <div className="text-xl font-bold text-emerald-700 mt-1">
+                  +{historyTotals.totalIn}
+                </div>
+              </div>
+              <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-center">
+                <div className="text-xs text-red-600 font-medium">筛选范围内出库</div>
+                <div className="text-xl font-bold text-red-700 mt-1">
+                  -{historyTotals.totalOut}
+                </div>
+              </div>
+              <div className={`p-3 rounded-xl border text-center ${
+                historyTotals.netChange > 0
+                  ? "bg-blue-50 border-blue-200"
+                  : historyTotals.netChange < 0
+                  ? "bg-orange-50 border-orange-200"
+                  : "bg-slate-50 border-slate-200"
+              }`}>
+                <div className={`text-xs font-medium ${
+                  historyTotals.netChange > 0
+                    ? "text-blue-600"
+                    : historyTotals.netChange < 0
+                    ? "text-orange-600"
+                    : "text-slate-600"
+                }`}>净变动</div>
+                <div className={`text-xl font-bold mt-1 ${
+                  historyTotals.netChange > 0
+                    ? "text-blue-700"
+                    : historyTotals.netChange < 0
+                    ? "text-orange-700"
+                    : "text-slate-700"
+                }`}>
+                  {historyTotals.netChange > 0 ? "+" : ""}{historyTotals.netChange}
+                </div>
+              </div>
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-center">
+                <div className="text-xs text-slate-600 font-medium">记录条数</div>
+                <div className="text-xl font-bold text-slate-700 mt-1">
+                  {filteredHistoryRecords.length}
+                </div>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap gap-3">
+              <div className="flex-1 min-w-[140px]">
+                <label className="label-base text-xs">来源筛选</label>
+                <select
+                  value={historySourceFilter}
+                  onChange={(e) =>
+                    setHistorySourceFilter(e.target.value as StockAdjustmentSource | "all")
+                  }
+                  className="input-base text-sm"
+                >
+                  {STOCK_SOURCE_FILTERS.map((f) => (
+                    <option key={f.value} value={f.value}>
+                      {f.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="flex-1 min-w-[140px]">
+                <label className="label-base text-xs">开始日期</label>
+                <input
+                  type="date"
+                  value={historyDateStart}
+                  onChange={(e) => setHistoryDateStart(e.target.value)}
+                  className="input-base text-sm"
+                />
+              </div>
+              <div className="flex-1 min-w-[140px]">
+                <label className="label-base text-xs">结束日期</label>
+                <input
+                  type="date"
+                  value={historyDateEnd}
+                  onChange={(e) => setHistoryDateEnd(e.target.value)}
+                  className="input-base text-sm"
+                />
+              </div>
+            </div>
+
+            {filteredHistoryRecords.length === 0 ? (
               <div className="text-center py-12 text-slate-400">
                 <History className="w-12 h-12 mx-auto mb-3 opacity-50" />
-                <p className="font-medium text-slate-500">暂无库存变动记录</p>
+                <p className="font-medium text-slate-500">暂无符合条件的库存变动记录</p>
               </div>
             ) : (
-              <div className="space-y-2 max-h-[500px] overflow-y-auto pr-2">
-                {historyRecords.map((record, idx) => {
+              <div className="space-y-2 max-h-[400px] overflow-y-auto pr-2">
+                {filteredHistoryRecords.map((record, idx) => {
                   const isIncrease = record.change > 0;
                   const isDecrease = record.change < 0;
                   return (
@@ -569,6 +882,9 @@ export default function Products() {
                 onClick={() => {
                   setHistoryProduct(null);
                   setHistoryRecords([]);
+                  setHistorySourceFilter("all");
+                  setHistoryDateStart("");
+                  setHistoryDateEnd("");
                 }}
                 className="btn-primary"
               >

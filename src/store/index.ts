@@ -7,6 +7,7 @@ import {
   PendingInventoryItem,
   StockAdjustmentRecord,
   StockAdjustmentSource,
+  PurchaseRecord,
 } from "@/types";
 import { generateSeedProducts } from "@/data/seedData";
 
@@ -20,6 +21,7 @@ interface StoreState {
   sales: SaleRecord[];
   inventoryRecords: InventoryRecord[];
   stockAdjustments: StockAdjustmentRecord[];
+  purchases: PurchaseRecord[];
   pendingInventory: PendingInventoryItem[];
   currentBatchId: string | null;
 
@@ -28,6 +30,13 @@ interface StoreState {
   deleteProduct: (id: string) => void;
   getProductBySku: (sku: string) => Product | undefined;
   getStockHistoryByProductId: (productId: string) => StockAdjustmentRecord[];
+  recordPurchase: (params: {
+    productId: string;
+    quantity: number;
+    costPrice: number;
+    supplier: string;
+    remark: string;
+  }) => boolean;
 
   recordSale: (productId: string, quantity?: number) => boolean;
   cancelSale: (saleId: string) => void;
@@ -67,11 +76,59 @@ export const useStore = create<StoreState>()(
       sales: [],
       inventoryRecords: [],
       stockAdjustments: [],
+      purchases: [],
       pendingInventory: [],
       currentBatchId: null,
 
       getStockHistoryByProductId: (productId) =>
         get().stockAdjustments.filter((a) => a.productId === productId),
+
+      recordPurchase: ({ productId, quantity, costPrice, supplier, remark }) => {
+        const state = get();
+        const product = state.products.find((p) => p.id === productId);
+        if (!product) return false;
+
+        const purchaseId = generateId();
+        const now = new Date().toISOString();
+        const totalAmount = quantity * costPrice;
+
+        const purchase: PurchaseRecord = {
+          id: purchaseId,
+          productId: product.id,
+          sku: product.sku,
+          name: product.name,
+          quantity,
+          costPrice,
+          totalAmount,
+          supplier,
+          remark,
+          createdAt: now,
+        };
+
+        const adjustment: StockAdjustmentRecord = {
+          id: generateId(),
+          productId: product.id,
+          sku: product.sku,
+          name: product.name,
+          source: "purchase",
+          sourceDesc: `进货入库 ${quantity} 件，供应商：${supplier || "未填写"}${remark ? `，备注：${remark}` : ""}`,
+          beforeStock: product.stock,
+          afterStock: product.stock + quantity,
+          change: quantity,
+          createdAt: now,
+          referenceId: purchaseId,
+        };
+
+        set((s) => ({
+          products: s.products.map((p) =>
+            p.id === productId ? { ...p, stock: p.stock + quantity } : p
+          ),
+          purchases: [purchase, ...s.purchases],
+          stockAdjustments: [adjustment, ...s.stockAdjustments],
+        }));
+
+        return true;
+      },
 
       addProduct: (product) => {
         const newProduct: Product = {
