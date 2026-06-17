@@ -3,6 +3,11 @@ import { persist } from "zustand/middleware";
 import { Product, SaleRecord, InventoryRecord, PendingInventoryItem } from "@/types";
 import { generateSeedProducts } from "@/data/seedData";
 
+export type AddInventoryResult =
+  | { status: "added"; item: PendingInventoryItem }
+  | { status: "duplicate"; item: PendingInventoryItem }
+  | { status: "notfound"; sku: string };
+
 interface StoreState {
   products: Product[];
   sales: SaleRecord[];
@@ -21,7 +26,7 @@ interface StoreState {
   getMonthSales: () => SaleRecord[];
 
   startInventory: () => string;
-  addInventoryItem: (sku: string) => PendingInventoryItem | null;
+  addInventoryItem: (sku: string) => AddInventoryResult;
   updatePendingActualStock: (productId: string, actualStock: number) => void;
   removePendingItem: (productId: string) => void;
   confirmInventory: () => InventoryRecord[];
@@ -133,13 +138,12 @@ export const useStore = create<StoreState>()(
 
       addInventoryItem: (sku) => {
         const state = get();
-        const product = state.products.find(
-          (p) => p.sku.toLowerCase() === sku.trim().toLowerCase()
-        );
-        if (!product) return null;
+        const normalizedSku = sku.trim().toLowerCase();
+        const product = state.products.find((p) => p.sku.toLowerCase() === normalizedSku);
+        if (!product) return { status: "notfound", sku: sku.trim() };
 
         const existing = state.pendingInventory.find((pi) => pi.productId === product.id);
-        if (existing) return existing;
+        if (existing) return { status: "duplicate", item: existing };
 
         const item: PendingInventoryItem = {
           productId: product.id,
@@ -153,7 +157,7 @@ export const useStore = create<StoreState>()(
         };
 
         set((s) => ({ pendingInventory: [...s.pendingInventory, item] }));
-        return item;
+        return { status: "added", item };
       },
 
       updatePendingActualStock: (productId, actualStock) =>

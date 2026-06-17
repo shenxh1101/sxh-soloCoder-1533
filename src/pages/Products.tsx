@@ -1,10 +1,10 @@
 import { useState, useMemo } from "react";
-import { Shirt, Plus, Search, Edit2, Trash2, Filter } from "lucide-react";
+import { Shirt, Plus, Search, Edit2, Trash2, Filter, AlertCircle, CheckCircle2 } from "lucide-react";
 import { useStore } from "@/store";
 import PageHeader from "@/components/PageHeader";
 import Modal from "@/components/Modal";
 import { CATEGORIES, SIZES, COLORS, Category, Size, Product } from "@/types";
-import { formatPrice, getCategoryColor, getSizeColor } from "@/lib/utils";
+import { formatPrice, getCategoryColor, getSizeColor, cn } from "@/lib/utils";
 
 interface FormData {
   sku: string;
@@ -36,6 +36,29 @@ export default function Products() {
   const [search, setSearch] = useState("");
   const [filterCategory, setFilterCategory] = useState<string>("all");
   const [lowStockOnly, setLowStockOnly] = useState(false);
+  const [skuCheckState, setSkuCheckState] = useState<"idle" | "ok" | "conflict">("idle");
+  const [conflictSku, setConflictSku] = useState<string>("");
+  const [submitError, setSubmitError] = useState<string>("");
+
+  const checkSkuConflict = (sku: string, excludeId: string | null): boolean => {
+    if (!sku.trim()) {
+      setSkuCheckState("idle");
+      setConflictSku("");
+      return false;
+    }
+    const conflict = products.find(
+      (p) => p.sku.toLowerCase() === sku.trim().toLowerCase() && p.id !== excludeId
+    );
+    if (conflict) {
+      setSkuCheckState("conflict");
+      setConflictSku(conflict.sku);
+      return true;
+    } else {
+      setSkuCheckState("ok");
+      setConflictSku("");
+      return false;
+    }
+  };
 
   const filteredProducts = useMemo(() => {
     return products.filter((p) => {
@@ -52,6 +75,9 @@ export default function Products() {
   const openAddModal = () => {
     setEditingId(null);
     setFormData(emptyForm);
+    setSkuCheckState("idle");
+    setConflictSku("");
+    setSubmitError("");
     setIsModalOpen(true);
   };
 
@@ -67,12 +93,20 @@ export default function Products() {
       salePrice: product.salePrice,
       stock: product.stock,
     });
+    setSkuCheckState("idle");
+    setConflictSku("");
+    setSubmitError("");
     setIsModalOpen(true);
   };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!formData.sku || !formData.name) return;
+
+    if (checkSkuConflict(formData.sku, editingId)) {
+      setSubmitError(`款号「${conflictSku || formData.sku}」已存在，不能保存！`);
+      return;
+    }
 
     if (editingId) {
       updateProduct(editingId, formData);
@@ -233,17 +267,62 @@ export default function Products() {
         size="lg"
       >
         <form onSubmit={handleSubmit} className="space-y-4">
+          {submitError && (
+            <div className="p-3 rounded-lg bg-red-50 border border-red-200 flex items-center gap-2 animate-fade-in">
+              <AlertCircle className="w-5 h-5 text-red-500 flex-shrink-0" />
+              <span className="text-sm text-red-700 font-medium">{submitError}</span>
+            </div>
+          )}
+
           <div className="grid grid-cols-2 gap-4">
             <div>
-              <label className="label-base">款号 (SKU) *</label>
-              <input
-                type="text"
-                required
-                value={formData.sku}
-                onChange={(e) => setFormData({ ...formData, sku: e.target.value })}
-                placeholder="如：T001-白-M"
-                className="input-base"
-              />
+              <label className="label-base flex items-center justify-between">
+                <span>款号 (SKU) *</span>
+                {skuCheckState === "ok" && (
+                  <span className="text-[10px] text-emerald-600 flex items-center gap-0.5">
+                    <CheckCircle2 className="w-3 h-3" />
+                    款号可用
+                  </span>
+                )}
+              </label>
+              <div className="relative">
+                <input
+                  type="text"
+                  required
+                  value={formData.sku}
+                  onChange={(e) => {
+                    setFormData({ ...formData, sku: e.target.value });
+                    checkSkuConflict(e.target.value, editingId);
+                    setSubmitError("");
+                  }}
+                  onBlur={(e) => checkSkuConflict(e.target.value, editingId)}
+                  placeholder="如：T001-白-M"
+                  className={cn(
+                    "input-base pr-10",
+                    skuCheckState === "conflict" &&
+                      "!border-red-400 !ring-2 !ring-red-200",
+                    skuCheckState === "ok" &&
+                      "!border-emerald-400 !ring-2 !ring-emerald-200"
+                  )}
+                />
+                {skuCheckState === "conflict" && (
+                  <AlertCircle className="w-5 h-5 absolute right-3 top-1/2 -translate-y-1/2 text-red-500" />
+                )}
+                {skuCheckState === "ok" && (
+                  <CheckCircle2 className="w-5 h-5 absolute right-3 top-1/2 -translate-y-1/2 text-emerald-500" />
+                )}
+              </div>
+              {skuCheckState === "conflict" && (
+                <p className="mt-1.5 text-xs text-red-600 flex items-center gap-1">
+                  <AlertCircle className="w-3 h-3" />
+                  款号「<span className="font-mono font-bold">{conflictSku}</span>」已被使用，请更换
+                </p>
+              )}
+              {skuCheckState === "idle" && formData.sku === "" && (
+                <p className="mt-1.5 text-xs text-slate-400">
+                  建议格式：款号-颜色首字-尺码，例如 T001-白-M
+                </p>
+              )}
             </div>
             <div>
               <label className="label-base">商品名称 *</label>

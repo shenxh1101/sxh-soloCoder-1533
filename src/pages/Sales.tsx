@@ -3,7 +3,7 @@ import { ShoppingCart, Search, Minus, Undo2, Check, Package } from "lucide-react
 import { useStore } from "@/store";
 import PageHeader from "@/components/PageHeader";
 import Modal from "@/components/Modal";
-import { CATEGORIES, Category } from "@/types";
+import { CATEGORIES } from "@/types";
 import { formatPrice, formatDateTime, getCategoryColor, getSizeColor } from "@/lib/utils";
 
 export default function Sales() {

@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import {
   BarChart3,
   Trophy,
@@ -9,19 +9,41 @@ import {
   TrendingUp,
   Package,
   Calendar,
+  ChevronDown,
+  CheckCircle2,
+  FileDown,
+  Filter,
 } from "lucide-react";
 import { useStore } from "@/store";
 import PageHeader from "@/components/PageHeader";
 import { CATEGORIES, SIZES, Size, Category } from "@/types";
-import { formatPrice, getCategoryColor, getSizeColor } from "@/lib/utils";
+import {
+  formatPrice,
+  getCategoryColor,
+  getSizeColor,
+  generateMonthOptions,
+  formatMonthKey,
+  isSameMonthKey,
+  getMonthKey,
+  formatDateTime,
+  exportInventoryToCSV,
+  getBatchInventorySummary,
+} from "@/lib/utils";
 
 export default function Reports() {
-  const { products, getMonthSales, sales, inventoryRecords } = useStore();
-  const monthSales = getMonthSales();
+  const { products, sales, inventoryRecords } = useStore();
+  const [selectedMonth, setSelectedMonth] = useState(getMonthKey(new Date()));
+  const [selectedBatch, setSelectedBatch] = useState<string>("all");
 
-  const totalRevenue = monthSales.reduce((sum, s) => sum + s.price * s.quantity, 0);
-  const totalItems = monthSales.reduce((sum, s) => sum + s.quantity, 0);
-  const totalProfit = monthSales.reduce((sum, s) => {
+  const monthOptions = generateMonthOptions(12);
+
+  const filteredSales = useMemo(() => {
+    return sales.filter((s) => isSameMonthKey(s.soldAt, selectedMonth));
+  }, [sales, selectedMonth]);
+
+  const totalRevenue = filteredSales.reduce((sum, s) => sum + s.price * s.quantity, 0);
+  const totalItems = filteredSales.reduce((sum, s) => sum + s.quantity, 0);
+  const totalProfit = filteredSales.reduce((sum, s) => {
     const product = products.find((p) => p.id === s.productId);
     return sum + (s.price - (product?.costPrice || 0)) * s.quantity;
   }, 0);
@@ -31,7 +53,7 @@ export default function Reports() {
       string,
       { name: string; sku: string; category: Category; qty: number; revenue: number }
     >();
-    sales.forEach((s) => {
+    filteredSales.forEach((s) => {
       const key = s.productId;
       const existing = map.get(key);
       if (existing) {
@@ -49,7 +71,7 @@ export default function Reports() {
       }
     });
     return Array.from(map.values()).sort((a, b) => b.qty - a.qty).slice(0, 10);
-  }, [sales, products]);
+  }, [filteredSales, products]);
 
   const maxQty = topProducts[0]?.qty || 1;
 
@@ -60,7 +82,7 @@ export default function Reports() {
       L: { qty: 0, revenue: 0 },
       XL: { qty: 0, revenue: 0 },
     };
-    sales.forEach((s) => {
+    filteredSales.forEach((s) => {
       if (stats[s.size]) {
         stats[s.size].qty += s.quantity;
         stats[s.size].revenue += s.price * s.quantity;
@@ -72,12 +94,12 @@ export default function Reports() {
       ...stats[s],
       percent: totalQty > 0 ? (stats[s].qty / totalQty) * 100 : 0,
     }));
-  }, [sales]);
+  }, [filteredSales]);
 
   const categoryStats = useMemo(() => {
     const stats: Record<string, { qty: number; revenue: number }> = {};
     CATEGORIES.forEach((c) => (stats[c] = { qty: 0, revenue: 0 }));
-    sales.forEach((s) => {
+    filteredSales.forEach((s) => {
       const p = products.find((x) => x.id === s.productId);
       const cat = (p?.category || "T恤") as string;
       if (stats[cat]) {
@@ -91,17 +113,7 @@ export default function Reports() {
       ...stats[c],
       heightPercent: (stats[c].qty / max) * 100,
     }));
-  }, [sales, products]);
-
-  const recentInventoryDiffs = useMemo(() => {
-    return inventoryRecords
-      .filter((r) => r.diff !== 0)
-      .slice(0, 8)
-      .map((r) => {
-        const p = products.find((x) => x.id === r.productId);
-        return { ...r, name: p?.name || "未知商品" };
-      });
-  }, [inventoryRecords, products]);
+  }, [filteredSales, products]);
 
   const lowStockProducts = products.filter((p) => p.stock <= 5).sort((a, b) => a.stock - b.stock);
 
@@ -120,6 +132,42 @@ export default function Reports() {
     return { ...s, startAngle, endAngle, color: pieColors[s.size] };
   });
 
+  const batchOptions = useMemo(() => {
+    const set = new Set<string>();
+    inventoryRecords.forEach((r) => set.add(r.batchId));
+    const batches = Array.from(set).sort((a, b) => {
+      const ra = inventoryRecords.find((x) => x.batchId === a);
+      const rb = inventoryRecords.find((x) => x.batchId === b);
+      return new Date(rb?.checkedAt || 0).getTime() - new Date(ra?.checkedAt || 0).getTime();
+    });
+    return batches.map((id) => {
+      const first = inventoryRecords.find((r) => r.batchId === id);
+      return {
+        value: id,
+        label: `${id} (${first ? formatDateTime(first.checkedAt).split(" ")[0] : ""})`,
+      };
+    });
+  }, [inventoryRecords]);
+
+  const displayedRecords = useMemo(() => {
+    let records = inventoryRecords;
+    if (selectedBatch !== "all") {
+      records = records.filter((r) => r.batchId === selectedBatch);
+    }
+    return records
+      .filter((r) => r.diff !== 0)
+      .slice(0, 20)
+      .map((r) => {
+        const p = products.find((x) => x.id === r.productId);
+        return { ...r, name: p?.name || "未知商品" };
+      });
+  }, [inventoryRecords, selectedBatch, products]);
+
+  const batchSummary = useMemo(() => {
+    if (selectedBatch === "all") return null;
+    return getBatchInventorySummary(inventoryRecords, selectedBatch);
+  }, [inventoryRecords, selectedBatch]);
+
   return (
     <div className="space-y-6">
       <PageHeader
@@ -127,19 +175,52 @@ export default function Reports() {
         title="统计报表"
         subtitle="查看销售趋势、库存分析与盘点差异"
         actions={
-          <div className="inline-flex items-center gap-2 px-4 py-2 bg-white border border-slate-200 rounded-lg text-sm text-slate-600">
-            <Calendar className="w-4 h-4" />
-            本月统计
+          <div className="flex items-center gap-2 flex-wrap">
+            <div className="relative">
+              <select
+                value={selectedMonth}
+                onChange={(e) => setSelectedMonth(e.target.value)}
+                className="appearance-none bg-white border border-slate-300 rounded-lg pl-10 pr-9 py-2 text-sm font-medium text-slate-700 focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-primary-500 cursor-pointer hover:bg-slate-50 transition-colors"
+              >
+                {monthOptions.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+              <Calendar className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-primary-500 pointer-events-none" />
+              <ChevronDown className="w-4 h-4 absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+            </div>
           </div>
         }
       />
+
+      <div className="card !p-4 bg-gradient-to-r from-primary-50 to-slate-50 border-primary-100 flex items-center justify-between">
+        <div className="flex items-center gap-3">
+          <div className="w-10 h-10 rounded-xl bg-white shadow flex items-center justify-center">
+            <Calendar className="w-5 h-5 text-primary-600" />
+          </div>
+          <div>
+            <div className="font-semibold text-slate-800">
+              正在查看：{formatMonthKey(selectedMonth)} 的销售数据
+            </div>
+            <div className="text-xs text-slate-500">
+              切换上方月份选择器可查看其他月份的排行与偏好分析
+            </div>
+          </div>
+        </div>
+        <div className="hidden sm:flex items-center gap-4 text-xs text-slate-500">
+          <span>订单数 <b className="text-slate-700">{filteredSales.length}</b></span>
+          <span>总件数 <b className="text-slate-700">{totalItems}</b></span>
+        </div>
+      </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-5">
         <div className="card !p-5 relative overflow-hidden">
           <div className="absolute top-0 right-0 w-24 h-24 bg-gradient-to-br from-emerald-400/20 to-transparent rounded-bl-full" />
           <div className="relative flex items-start justify-between">
             <div>
-              <div className="text-sm text-slate-500 mb-1">本月销售额</div>
+              <div className="text-sm text-slate-500 mb-1">销售额</div>
               <div className="text-3xl font-bold text-slate-800">{formatPrice(totalRevenue)}</div>
             </div>
             <div className="w-12 h-12 rounded-xl bg-gradient-to-br from-emerald-400 to-emerald-600 flex items-center justify-center shadow-md">
@@ -147,7 +228,7 @@ export default function Reports() {
             </div>
           </div>
           <div className="mt-4 pt-4 border-t border-slate-100 text-sm text-slate-500">
-            共 {monthSales.length} 笔订单
+            共 {filteredSales.length} 笔订单
           </div>
         </div>
 
@@ -189,11 +270,14 @@ export default function Reports() {
           <h3 className="font-semibold text-slate-800 text-lg mb-5 flex items-center gap-2">
             <Trophy className="w-5 h-5 text-accent-500" />
             销售排行榜 Top 10
+            <span className="ml-auto text-xs text-slate-400 font-normal">
+              {formatMonthKey(selectedMonth)}
+            </span>
           </h3>
           {topProducts.length === 0 ? (
             <div className="text-center py-16 text-slate-400">
               <Trophy className="w-12 h-12 mx-auto mb-3 opacity-50" />
-              <p>暂无销售数据</p>
+              <p>该月暂无销售数据</p>
             </div>
           ) : (
             <div className="space-y-3">
@@ -248,11 +332,14 @@ export default function Reports() {
             <h3 className="font-semibold text-slate-800 text-lg mb-5 flex items-center gap-2">
               <Ruler className="w-5 h-5 text-purple-500" />
               尺码销售分布
+              <span className="ml-auto text-xs text-slate-400 font-normal">
+                {formatMonthKey(selectedMonth)}
+              </span>
             </h3>
             {totalSizeQty === 0 ? (
               <div className="text-center py-10 text-slate-400">
                 <Ruler className="w-10 h-10 mx-auto mb-2 opacity-50" />
-                <p className="text-sm">暂无尺码数据</p>
+                <p className="text-sm">该月暂无尺码数据</p>
               </div>
             ) : (
               <div className="flex items-center gap-6">
@@ -286,11 +373,7 @@ export default function Reports() {
                 <div className="flex-1 space-y-2.5">
                   {sizeStats.map((s) => (
                     <div key={s.size} className="flex items-center gap-3">
-                      <span
-                        className={`badge ${getSizeColor(s.size)}`}
-                      >
-                        {s.size}
-                      </span>
+                      <span className={`badge ${getSizeColor(s.size)}`}>{s.size}</span>
                       <div className="flex-1 h-2 bg-slate-100 rounded-full overflow-hidden">
                         <div
                           className="h-full rounded-full transition-all duration-700"
@@ -317,6 +400,9 @@ export default function Reports() {
             <h3 className="font-semibold text-slate-800 text-lg mb-5 flex items-center gap-2">
               <Layers className="w-5 h-5 text-blue-500" />
               品类销量对比
+              <span className="ml-auto text-xs text-slate-400 font-normal">
+                {formatMonthKey(selectedMonth)}
+              </span>
             </h3>
             <div className="flex items-end justify-around gap-4 h-40 px-2">
               {categoryStats.map((c) => (
@@ -349,6 +435,162 @@ export default function Reports() {
             </div>
           </div>
         </div>
+      </div>
+
+      <div className="card border-slate-200 bg-gradient-to-br from-slate-50 to-white">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-5">
+          <div>
+            <h3 className="font-semibold text-slate-800 text-lg flex items-center gap-2">
+              <CheckCircle2 className="w-5 h-5 text-primary-500" />
+              盘点报告（按批次查看）
+            </h3>
+            <p className="text-sm text-slate-500 mt-1">
+              筛选特定盘点批次，查看汇总、明细并导出 CSV 存档
+            </p>
+          </div>
+          <div className="flex items-center gap-2 flex-wrap">
+            <div className="relative">
+              <select
+                value={selectedBatch}
+                onChange={(e) => setSelectedBatch(e.target.value)}
+                className="appearance-none bg-white border border-slate-300 rounded-lg pl-10 pr-9 py-2 text-sm font-medium text-slate-700 focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-primary-500 cursor-pointer hover:bg-slate-50 transition-colors min-w-[240px]"
+              >
+                <option value="all">全部批次 ({inventoryRecords.length} 条)</option>
+                {batchOptions.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+              <Filter className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-primary-500 pointer-events-none" />
+              <ChevronDown className="w-4 h-4 absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+            </div>
+            {selectedBatch !== "all" && (
+              <button
+                onClick={() => exportInventoryToCSV(inventoryRecords, products, selectedBatch)}
+                className="btn-accent flex items-center gap-2 !py-2"
+              >
+                <FileDown className="w-4 h-4" />
+                导出 CSV
+              </button>
+            )}
+          </div>
+        </div>
+
+        {batchSummary && (
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 mb-5">
+            <div className="bg-white rounded-xl p-3 border border-slate-200 text-center">
+              <div className="text-xs text-slate-500">总商品数</div>
+              <div className="text-2xl font-bold text-slate-800 mt-1">{batchSummary.total}</div>
+            </div>
+            <div className="bg-white rounded-xl p-3 border border-emerald-200 text-center bg-emerald-50/50">
+              <div className="text-xs text-emerald-600">账实相符</div>
+              <div className="text-2xl font-bold text-emerald-700 mt-1">{batchSummary.match}</div>
+            </div>
+            <div className="bg-white rounded-xl p-3 border border-teal-200 text-center bg-teal-50/50">
+              <div className="text-xs text-teal-600">盘盈商品</div>
+              <div className="text-2xl font-bold text-teal-700 mt-1">
+                {batchSummary.over}
+                <span className="text-sm ml-1">/ {batchSummary.overQty}件</span>
+              </div>
+            </div>
+            <div className="bg-white rounded-xl p-3 border border-red-200 text-center bg-red-50/50">
+              <div className="text-xs text-red-600">盘亏商品</div>
+              <div className="text-2xl font-bold text-red-700 mt-1">
+                {batchSummary.short}
+                <span className="text-sm ml-1">/ {batchSummary.shortQty}件</span>
+              </div>
+            </div>
+            <div className="bg-white rounded-xl p-3 border border-slate-200 text-center">
+              <div className="text-xs text-slate-500">相符率</div>
+              <div className="text-2xl font-bold text-slate-800 mt-1">
+                {batchSummary.total > 0
+                  ? ((batchSummary.match / batchSummary.total) * 100).toFixed(0)
+                  : 0}
+                %
+              </div>
+            </div>
+            <div className="bg-white rounded-xl p-3 border border-slate-200 text-center">
+              <div className="text-xs text-slate-500">净差异</div>
+              <div
+                className={`text-2xl font-bold mt-1 ${
+                  batchSummary.overQty - batchSummary.shortQty < 0
+                    ? "text-red-600"
+                    : batchSummary.overQty - batchSummary.shortQty > 0
+                    ? "text-teal-600"
+                    : "text-slate-800"
+                }`}
+              >
+                {batchSummary.overQty - batchSummary.shortQty > 0 ? "+" : ""}
+                {batchSummary.overQty - batchSummary.shortQty}件
+              </div>
+            </div>
+          </div>
+        )}
+
+        {displayedRecords.length === 0 ? (
+          <div className="text-center py-12 text-slate-400">
+            <CheckCircle2 className="w-12 h-12 mx-auto mb-3 opacity-50" />
+            <p>当前批次无差异记录</p>
+            <p className="text-xs mt-1">完成盘点后可在此查看盘盈盘亏明细</p>
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="bg-slate-100 text-slate-600 text-left">
+                  <th className="py-3 px-3 font-medium rounded-tl-lg">批次号</th>
+                  <th className="py-3 px-3 font-medium">款号</th>
+                  <th className="py-3 px-3 font-medium">商品名称</th>
+                  <th className="py-3 px-3 font-medium text-right">系统</th>
+                  <th className="py-3 px-3 font-medium text-right">实际</th>
+                  <th className="py-3 px-3 font-medium text-right">差异</th>
+                  <th className="py-3 px-3 font-medium rounded-tr-lg">时间</th>
+                </tr>
+              </thead>
+              <tbody>
+                {displayedRecords.map((r, idx) => {
+                  const isOver = r.diff > 0;
+                  return (
+                    <tr
+                      key={r.id}
+                      className={`border-t border-slate-100 transition-colors animate-fade-in ${
+                        isOver ? "hover:bg-teal-50" : "hover:bg-red-50"
+                      }`}
+                      style={{ animationDelay: `${idx * 15}ms` }}
+                    >
+                      <td className="py-3 px-3 font-mono text-xs text-slate-500">{r.batchId}</td>
+                      <td className="py-3 px-3 font-mono text-xs">{r.sku}</td>
+                      <td className="py-3 px-3 font-medium text-slate-800">{r.name}</td>
+                      <td className="py-3 px-3 text-right text-slate-600">{r.systemStock}</td>
+                      <td className="py-3 px-3 text-right font-medium">{r.actualStock}</td>
+                      <td className="py-3 px-3 text-right">
+                        <span
+                          className={`inline-flex items-center gap-1 font-bold px-2 py-1 rounded ${
+                            isOver
+                              ? "text-teal-700 bg-teal-100"
+                              : "text-red-700 bg-red-100"
+                          }`}
+                        >
+                          {isOver ? (
+                            <TrendingUp className="w-3 h-3" />
+                          ) : (
+                            <TrendingDown className="w-3 h-3" />
+                          )}
+                          {isOver ? "+" : ""}
+                          {r.diff}
+                        </span>
+                      </td>
+                      <td className="py-3 px-3 text-xs text-slate-500 whitespace-nowrap">
+                        {formatDateTime(r.checkedAt)}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -392,82 +634,68 @@ export default function Reports() {
           </div>
         )}
 
-        <div className="card">
+        <div className="card border-slate-200 bg-slate-50/50">
           <h3 className="font-semibold text-slate-800 text-lg mb-4 flex items-center gap-2">
             <TrendingDown className="w-5 h-5 text-rose-500" />
-            最近盘点差异
+            最近盘点差异（全部批次）
           </h3>
-          {recentInventoryDiffs.length === 0 ? (
+          {inventoryRecords.filter((r) => r.diff !== 0).length === 0 ? (
             <div className="text-center py-12 text-slate-400">
-              <CheckCircle2_alt />
+              <CheckCircle2 className="w-12 h-12 mx-auto mb-3 opacity-50" />
               <p>暂无盘点差异记录</p>
               <p className="text-xs mt-1">完成盘点后会在此显示差异情况</p>
             </div>
           ) : (
             <div className="space-y-2 max-h-72 overflow-y-auto pr-2">
-              {recentInventoryDiffs.map((r, idx) => {
-                const isOver = r.diff > 0;
-                return (
-                  <div
-                    key={r.id}
-                    className={`flex items-center justify-between p-3 rounded-xl border animate-fade-in ${
-                      isOver
-                        ? "bg-emerald-50 border-emerald-100"
-                        : "bg-red-50 border-red-100"
-                    }`}
-                    style={{ animationDelay: `${idx * 30}ms` }}
-                  >
-                    <div className="min-w-0 flex-1">
-                      <div className="font-medium text-slate-800 truncate text-sm">{r.name}</div>
-                      <div className="flex items-center gap-2 mt-0.5 text-xs text-slate-500">
-                        <span className="font-mono">{r.sku}</span>
-                        <span>
-                          {r.systemStock} → {r.actualStock}
-                        </span>
+              {inventoryRecords
+                .filter((r) => r.diff !== 0)
+                .slice(0, 10)
+                .map((r, idx) => {
+                  const p = products.find((x) => x.id === r.productId);
+                  const isOver = r.diff > 0;
+                  return (
+                    <div
+                      key={r.id}
+                      className={`flex items-center justify-between p-3 rounded-xl border animate-fade-in ${
+                        isOver
+                          ? "bg-white border-emerald-100"
+                          : "bg-white border-red-100"
+                      }`}
+                      style={{ animationDelay: `${idx * 30}ms` }}
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="font-medium text-slate-800 truncate text-sm">
+                          {p?.name || "未知"}
+                        </div>
+                        <div className="flex items-center gap-2 mt-0.5 text-xs text-slate-500">
+                          <span className="font-mono">{r.sku}</span>
+                          <span>
+                            {r.systemStock} → {r.actualStock}
+                          </span>
+                        </div>
+                      </div>
+                      <div
+                        className={`text-lg font-bold px-3 py-1 rounded-lg flex items-center gap-1 ${
+                          isOver
+                            ? "bg-emerald-500 text-white"
+                            : "bg-red-500 text-white"
+                        }`}
+                      >
+                        {isOver ? (
+                          <TrendingUp className="w-4 h-4" />
+                        ) : (
+                          <TrendingDown className="w-4 h-4" />
+                        )}
+                        {isOver ? "+" : ""}
+                        {r.diff}
                       </div>
                     </div>
-                    <div
-                      className={`text-lg font-bold px-3 py-1 rounded-lg flex items-center gap-1 ${
-                        isOver
-                          ? "bg-emerald-500 text-white"
-                          : "bg-red-500 text-white"
-                      }`}
-                    >
-                      {isOver ? (
-                        <TrendingUp className="w-4 h-4" />
-                      ) : (
-                        <TrendingDown className="w-4 h-4" />
-                      )}
-                      {isOver ? "+" : ""}
-                      {r.diff}
-                    </div>
-                  </div>
-                );
-              })}
+                  );
+                })}
             </div>
           )}
         </div>
       </div>
-    </div>
-  );
-}
-
-function CheckCircle2_alt() {
-  return (
-    <div className="flex flex-col items-center">
-      <svg
-        className="w-12 h-12 mx-auto mb-3 opacity-50 text-slate-300"
-        fill="none"
-        stroke="currentColor"
-        viewBox="0 0 24 24"
-      >
-        <path
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          strokeWidth={2}
-          d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"
-        />
-      </svg>
     </div>
   );
 }
