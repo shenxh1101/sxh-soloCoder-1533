@@ -1,6 +1,6 @@
 import { clsx, type ClassValue } from "clsx";
 import { twMerge } from "tailwind-merge";
-import { InventoryRecord, Product } from "@/types";
+import { InventoryRecord, Product, StockAdjustmentSource } from "@/types";
 
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
@@ -58,6 +58,12 @@ export function getMonthKey(date: Date): string {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
 }
 
+export function getPrevMonthKey(monthKey: string): string {
+  const [year, month] = monthKey.split("-").map(Number);
+  const d = new Date(year, month - 2, 1);
+  return getMonthKey(d);
+}
+
 export function formatMonthKey(monthKey: string): string {
   const [year, month] = monthKey.split("-");
   return `${year}年${parseInt(month)}月`;
@@ -94,47 +100,70 @@ export function exportInventoryToCSV(
     "差异金额(按售价)",
   ];
 
-  const rows = records
-    .filter((r) => r.batchId === batchId)
-    .map((r) => {
-      const p = products.find((x) => x.id === r.productId);
-      const diffAmount = r.diff * (p?.salePrice || 0);
-      return [
-        r.sku,
-        p?.name || "",
-        p?.category || "",
-        p?.color || "",
-        p?.size || "",
-        r.systemStock,
-        r.actualStock,
-        r.diff > 0 ? `+${r.diff}` : r.diff,
-        r.diff === 0 ? "无差异" : r.diff > 0 ? "盘盈" : "盘亏",
-        p?.costPrice || 0,
-        p?.salePrice || 0,
-        diffAmount > 0 ? `+${diffAmount.toFixed(2)}` : diffAmount.toFixed(2),
-      ].map((v) => `"${String(v).replace(/"/g, '""')}"`).join(",");
-    });
+  const batchRecords = records.filter((r) => r.batchId === batchId);
 
-  const totalDiff = records
-    .filter((r) => r.batchId === batchId)
-    .reduce((sum, r) => sum + r.diff, 0);
+  const rows = batchRecords.map((r) => {
+    const p = products.find((x) => x.id === r.productId);
+    const diffAmount = r.diff * (p?.salePrice || 0);
+    return [
+      r.sku,
+      p?.name || "",
+      p?.category || "",
+      p?.color || "",
+      p?.size || "",
+      r.systemStock,
+      r.actualStock,
+      r.diff > 0 ? `+${r.diff}` : r.diff,
+      r.diff === 0 ? "无差异" : r.diff > 0 ? "盘盈" : "盘亏",
+      p?.costPrice || 0,
+      p?.salePrice || 0,
+      diffAmount > 0 ? `+${diffAmount.toFixed(2)}` : diffAmount.toFixed(2),
+    ].map((v) => `"${String(v).replace(/"/g, '""')}"`).join(",");
+  });
+
+  const summary = getBatchInventorySummary(records, batchId);
+  let overAmount = 0,
+    shortAmount = 0,
+    matchAmount = 0;
+
+  batchRecords.forEach((r) => {
+    const p = products.find((x) => x.id === r.productId);
+    const diffAmount = r.diff * (p?.salePrice || 0);
+    if (r.diff > 0) overAmount += diffAmount;
+    else if (r.diff < 0) shortAmount += Math.abs(diffAmount);
+    else matchAmount += (p?.salePrice || 0) * r.actualStock;
+  });
+
+  const totalDiff = summary.overQty - summary.shortQty;
+  const totalDiffAmount = overAmount - shortAmount;
 
   const batch = records.find((r) => r.batchId === batchId);
-  const dateStr = batch ? formatDateTime(batch.checkedAt) : "";
+  const checkDateStr = batch ? formatDateTime(batch.checkedAt) : "";
+  const exportDateStr = formatDateTime(new Date().toISOString());
 
   const csvContent =
     "\ufeff" +
+    `"===== 服装店盘点报告 =====\n"` +
     `"盘点批次:","${batchId}"\n` +
-    `"盘点时间:","${dateStr}"\n` +
-    `"商品总数:","${records.filter((r) => r.batchId === batchId).length}"\n` +
-    `"总差异:","${totalDiff > 0 ? "+" + totalDiff : totalDiff}件"\n` +
-    `\n${headers.join(",")}\n${rows.join("\n")}`;
+    `"盘点时间:","${checkDateStr}"\n` +
+    `"导出时间:","${exportDateStr}"\n` +
+    `\n` +
+    `"===== 汇总统计 =====\n"` +
+    `"盘点商品总数:","${summary.total}件"\n` +
+    `"账实相符:","${summary.match}件，金额 ¥${matchAmount.toFixed(2)}"\n` +
+    `"盘盈:","${summary.over}项，${summary.overQty}件，金额 +¥${overAmount.toFixed(2)}"\n` +
+    `"盘亏:","${summary.short}项，${summary.shortQty}件，金额 -¥${shortAmount.toFixed(2)}"\n` +
+    `"净差异:","${totalDiff > 0 ? "+" : ""}${totalDiff}件，金额 ${totalDiffAmount > 0 ? "+" : ""}¥${totalDiffAmount.toFixed(2)}"\n` +
+    `"相符率:","${summary.total > 0 ? ((summary.match / summary.total) * 100).toFixed(1) : 0}%"\n` +
+    `\n` +
+    `"===== 盘点明细 =====\n"` +
+    `${headers.join(",")}\n${rows.join("\n")}`;
 
   const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8" });
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
-  link.download = `盘点报告_${batchId}.csv`;
+  link.download = `盘点报告_${batchId}_${new Date().toISOString().slice(0, 10)}.csv`;
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
@@ -169,4 +198,26 @@ export function getBatchInventorySummary(
     }
   });
   return { total: batchRecords.length, match, over, overQty, short, shortQty };
+}
+
+export function getStockSourceLabel(source: StockAdjustmentSource): string {
+  const labels: Record<StockAdjustmentSource, string> = {
+    product_create: "创建商品",
+    product_update: "商品管理",
+    sale: "销售出库",
+    sale_cancel: "撤销销售",
+    inventory: "盘点调整",
+  };
+  return labels[source];
+}
+
+export function getStockSourceColor(source: StockAdjustmentSource): string {
+  const colors: Record<StockAdjustmentSource, string> = {
+    product_create: "bg-purple-100 text-purple-700",
+    product_update: "bg-blue-100 text-blue-700",
+    sale: "bg-accent-100 text-accent-700",
+    sale_cancel: "bg-teal-100 text-teal-700",
+    inventory: "bg-indigo-100 text-indigo-700",
+  };
+  return colors[source];
 }

@@ -49,6 +49,27 @@ export interface PendingInventoryItem {
   actualStock: number | null;
 }
 
+export type StockAdjustmentSource =
+  | "product_create"
+  | "product_update"
+  | "sale"
+  | "sale_cancel"
+  | "inventory";
+
+export interface StockAdjustmentRecord {
+  id: string;
+  productId: string;
+  sku: string;
+  name: string;
+  source: StockAdjustmentSource;
+  sourceDesc: string;
+  beforeStock: number;
+  afterStock: number;
+  change: number;
+  createdAt: string;
+  referenceId?: string;
+}
+
 export const CATEGORIES: Category[] = ["T恤", "牛仔裤", "外套", "裙子"];
 export const SIZES: Size[] = ["S", "M", "L", "XL"];
 export const COLORS = ["白色", "黑色", "灰色", "蓝色", "红色", "绿色", "粉色", "卡其色", "藏青色", "米白色"];

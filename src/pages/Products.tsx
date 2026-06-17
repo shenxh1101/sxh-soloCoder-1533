@@ -1,10 +1,28 @@
 import { useState, useMemo } from "react";
-import { Shirt, Plus, Search, Edit2, Trash2, Filter, AlertCircle, CheckCircle2 } from "lucide-react";
+import {
+  Shirt, Plus, Search, Edit2, Trash2, Filter, AlertCircle, CheckCircle2, History, ArrowUpRight, ArrowDownRight, Minus
+} from "lucide-react";
 import { useStore } from "@/store";
 import PageHeader from "@/components/PageHeader";
 import Modal from "@/components/Modal";
-import { CATEGORIES, SIZES, COLORS, Category, Size, Product } from "@/types";
-import { formatPrice, getCategoryColor, getSizeColor, cn } from "@/lib/utils";
+import {
+  CATEGORIES,
+  SIZES,
+  COLORS,
+  Category,
+  Size,
+  Product,
+  StockAdjustmentRecord,
+} from "@/types";
+import {
+  formatPrice,
+  formatDateTime,
+  getCategoryColor,
+  getSizeColor,
+  getStockSourceLabel,
+  getStockSourceColor,
+  cn,
+} from "@/lib/utils";
 
 interface FormData {
   sku: string;
@@ -29,7 +47,7 @@ const emptyForm: FormData = {
 };
 
 export default function Products() {
-  const { products, addProduct, updateProduct, deleteProduct } = useStore();
+  const { products, addProduct, updateProduct, deleteProduct, getStockHistoryByProductId } = useStore();
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [formData, setFormData] = useState<FormData>(emptyForm);
@@ -39,6 +57,8 @@ export default function Products() {
   const [skuCheckState, setSkuCheckState] = useState<"idle" | "ok" | "conflict">("idle");
   const [conflictSku, setConflictSku] = useState<string>("");
   const [submitError, setSubmitError] = useState<string>("");
+  const [historyProduct, setHistoryProduct] = useState<Product | null>(null);
+  const [historyRecords, setHistoryRecords] = useState<StockAdjustmentRecord[]>([]);
 
   const checkSkuConflict = (sku: string, excludeId: string | null): boolean => {
     if (!sku.trim()) {
@@ -120,6 +140,11 @@ export default function Products() {
     if (confirm("确定要删除这个商品吗？")) {
       deleteProduct(id);
     }
+  };
+
+  const openHistoryModal = (product: Product) => {
+    setHistoryProduct(product);
+    setHistoryRecords(getStockHistoryByProductId(product.id));
   };
 
   return (
@@ -236,6 +261,13 @@ export default function Products() {
                     </td>
                     <td className="py-3 px-3">
                       <div className="flex items-center justify-end gap-1">
+                        <button
+                          onClick={() => openHistoryModal(p)}
+                          className="w-8 h-8 rounded-lg flex items-center justify-center text-slate-500 hover:bg-slate-100 hover:text-slate-700 transition-colors"
+                          title="库存变动历史"
+                        >
+                          <History className="w-4 h-4" />
+                        </button>
                         <button
                           onClick={() => openEditModal(p)}
                           className="w-8 h-8 rounded-lg flex items-center justify-center text-slate-500 hover:bg-primary-50 hover:text-primary-600 transition-colors"
@@ -434,6 +466,117 @@ export default function Products() {
             </button>
           </div>
         </form>
+      </Modal>
+
+      <Modal
+        isOpen={historyProduct !== null}
+        onClose={() => {
+          setHistoryProduct(null);
+          setHistoryRecords([]);
+        }}
+        title="库存变动历史"
+        size="lg"
+      >
+        {historyProduct && (
+          <div className="space-y-4">
+            <div className="p-4 rounded-xl bg-slate-50 border border-slate-200">
+              <div className="flex items-center gap-3 flex-wrap">
+                <span className="font-mono text-sm bg-slate-800 text-white px-2 py-1 rounded">
+                  {historyProduct.sku}
+                </span>
+                <span className={`badge ${getCategoryColor(historyProduct.category)}`}>
+                  {historyProduct.category}
+                </span>
+                <span className={`badge ${getSizeColor(historyProduct.size)}`}>
+                  {historyProduct.size}
+                </span>
+                <span className="badge bg-slate-100 text-slate-600">
+                  {historyProduct.color}
+                </span>
+              </div>
+              <h4 className="font-semibold text-slate-800 mt-2">{historyProduct.name}</h4>
+              <div className="text-sm text-slate-500 mt-1">
+                当前库存：<span className="font-bold text-slate-800">{historyProduct.stock} 件</span>
+                <span className="mx-2">·</span>
+                进价：{formatPrice(historyProduct.costPrice)}
+                <span className="mx-2">·</span>
+                售价：{formatPrice(historyProduct.salePrice)}
+              </div>
+            </div>
+
+            {historyRecords.length === 0 ? (
+              <div className="text-center py-12 text-slate-400">
+                <History className="w-12 h-12 mx-auto mb-3 opacity-50" />
+                <p className="font-medium text-slate-500">暂无库存变动记录</p>
+              </div>
+            ) : (
+              <div className="space-y-2 max-h-[500px] overflow-y-auto pr-2">
+                {historyRecords.map((record, idx) => {
+                  const isIncrease = record.change > 0;
+                  const isDecrease = record.change < 0;
+                  return (
+                    <div
+                      key={record.id}
+                      className="p-3 rounded-xl border border-slate-200 hover:border-slate-300 transition-colors animate-fade-in"
+                      style={{ animationDelay: `${idx * 20}ms` }}
+                    >
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="flex-1 min-w-0">
+                          <div className="flex items-center gap-2 flex-wrap mb-1">
+                            <span
+                              className={`badge ${getStockSourceColor(record.source)} !py-0.5`}
+                            >
+                              {getStockSourceLabel(record.source)}
+                            </span>
+                            <span className="text-xs text-slate-400">
+                              {formatDateTime(record.createdAt)}
+                            </span>
+                          </div>
+                          <p className="text-sm text-slate-600">{record.sourceDesc}</p>
+                          {record.referenceId && (
+                            <p className="text-xs text-slate-400 mt-0.5 font-mono">
+                              关联：{record.referenceId}
+                            </p>
+                          )}
+                        </div>
+                        <div className="text-right flex-shrink-0">
+                          <div
+                            className={cn(
+                              "font-bold text-lg flex items-center justify-end gap-0.5",
+                              isIncrease && "text-emerald-600",
+                              isDecrease && "text-red-600",
+                              !isIncrease && !isDecrease && "text-slate-400"
+                            )}
+                          >
+                            {isIncrease && <ArrowUpRight className="w-4 h-4" />}
+                            {isDecrease && <ArrowDownRight className="w-4 h-4" />}
+                            {!isIncrease && !isDecrease && <Minus className="w-4 h-4" />}
+                            {isIncrease ? `+${record.change}` : record.change}
+                          </div>
+                          <div className="text-xs text-slate-400 mt-0.5">
+                            {record.beforeStock} → {record.afterStock}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            <div className="flex justify-end pt-2 border-t border-slate-200">
+              <button
+                onClick={() => {
+                  setHistoryProduct(null);
+                  setHistoryRecords([]);
+                }}
+                className="btn-primary"
+              >
+                关闭
+              </button>
+            </div>
+          </div>
+        )}
       </Modal>
     </div>
   );

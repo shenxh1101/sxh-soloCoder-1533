@@ -13,6 +13,10 @@ import {
   CheckCircle2,
   FileDown,
   Filter,
+  ArrowUpRight,
+  ArrowDownRight,
+  Minus,
+  GitCompare,
 } from "lucide-react";
 import { useStore } from "@/store";
 import PageHeader from "@/components/PageHeader";
@@ -25,9 +29,11 @@ import {
   formatMonthKey,
   isSameMonthKey,
   getMonthKey,
+  getPrevMonthKey,
   formatDateTime,
   exportInventoryToCSV,
   getBatchInventorySummary,
+  cn,
 } from "@/lib/utils";
 
 export default function Reports() {
@@ -74,6 +80,139 @@ export default function Reports() {
   }, [filteredSales, products]);
 
   const maxQty = topProducts[0]?.qty || 1;
+
+  const prevMonthKey = getPrevMonthKey(selectedMonth);
+  const prevMonthSales = useMemo(() => {
+    return sales.filter((s) => isSameMonthKey(s.soldAt, prevMonthKey));
+  }, [sales, prevMonthKey]);
+
+  const monthComparison = useMemo(() => {
+    const thisMonthRevenue = totalRevenue;
+    const thisMonthItems = totalItems;
+
+    const prevMonthRevenue = prevMonthSales.reduce((sum, s) => sum + s.price * s.quantity, 0);
+    const prevMonthItems = prevMonthSales.reduce((sum, s) => sum + s.quantity, 0);
+
+    const revenueDiff = thisMonthRevenue - prevMonthRevenue;
+    const itemsDiff = thisMonthItems - prevMonthItems;
+
+    const revenuePercent =
+      prevMonthRevenue > 0
+        ? ((revenueDiff / prevMonthRevenue) * 100).toFixed(1)
+        : thisMonthRevenue > 0
+        ? "100"
+        : "0";
+    const itemsPercent =
+      prevMonthItems > 0
+        ? ((itemsDiff / prevMonthItems) * 100).toFixed(1)
+        : thisMonthItems > 0
+        ? "100"
+        : "0";
+
+    const getProductMap = (saleList: typeof sales) => {
+      const map = new Map<string, { name: string; sku: string; category: Category; qty: number }>();
+      saleList.forEach((s) => {
+        const existing = map.get(s.productId);
+        if (existing) {
+          existing.qty += s.quantity;
+        } else {
+          const p = products.find((x) => x.id === s.productId);
+          map.set(s.productId, {
+            name: s.name,
+            sku: s.sku,
+            category: (p?.category || "T恤") as Category,
+            qty: s.quantity,
+          });
+        }
+      });
+      return map;
+    };
+
+    const thisMonthMap = getProductMap(filteredSales);
+    const prevMonthMap = getProductMap(prevMonthSales);
+
+    const productTrends: {
+      productId: string;
+      name: string;
+      sku: string;
+      category: Category;
+      thisMonthQty: number;
+      prevMonthQty: number;
+      diff: number;
+      diffPercent: string;
+      trend: "up" | "down" | "flat" | "new" | "dropped";
+    }[] = [];
+
+    const allProductIds = new Set([...thisMonthMap.keys(), ...prevMonthMap.keys()]);
+    allProductIds.forEach((id) => {
+      const thisMonth = thisMonthMap.get(id);
+      const prevMonth = prevMonthMap.get(id);
+      const thisQty = thisMonth?.qty || 0;
+      const prevQty = prevMonth?.qty || 0;
+      const diff = thisQty - prevQty;
+
+      let trend: "up" | "down" | "flat" | "new" | "dropped" = "flat";
+      if (prevQty === 0 && thisQty > 0) trend = "new";
+      else if (thisQty === 0 && prevQty > 0) trend = "dropped";
+      else if (diff > 0) trend = "up";
+      else if (diff < 0) trend = "down";
+
+      const diffPercent =
+        prevQty > 0
+          ? ((diff / prevQty) * 100).toFixed(0)
+          : thisQty > 0
+          ? "100"
+          : "0";
+
+      productTrends.push({
+        productId: id,
+        name: thisMonth?.name || prevMonth?.name || "",
+        sku: thisMonth?.sku || prevMonth?.sku || "",
+        category: thisMonth?.category || prevMonth?.category || "T恤",
+        thisMonthQty: thisQty,
+        prevMonthQty: prevQty,
+        diff,
+        diffPercent,
+        trend,
+      });
+    });
+
+    productTrends.sort((a, b) => Math.abs(b.diff) - Math.abs(a.diff));
+
+    const getCategoryMap = (saleList: typeof sales) => {
+      const map: Record<string, number> = {};
+      CATEGORIES.forEach((c) => (map[c] = 0));
+      saleList.forEach((s) => {
+        const p = products.find((x) => x.id === s.productId);
+        const cat = (p?.category || "T恤") as string;
+        if (map[cat] !== undefined) map[cat] += s.quantity;
+      });
+      return map;
+    };
+
+    const thisMonthCat = getCategoryMap(filteredSales);
+    const prevMonthCat = getCategoryMap(prevMonthSales);
+
+    const categoryTrends = CATEGORIES.map((c) => ({
+      category: c,
+      thisMonthQty: thisMonthCat[c],
+      prevMonthQty: prevMonthCat[c],
+      diff: thisMonthCat[c] - prevMonthCat[c],
+    }));
+
+    return {
+      thisMonthRevenue,
+      prevMonthRevenue,
+      revenueDiff,
+      revenuePercent,
+      thisMonthItems,
+      prevMonthItems,
+      itemsDiff,
+      itemsPercent,
+      productTrends: productTrends.slice(0, 10),
+      categoryTrends,
+    };
+  }, [filteredSales, prevMonthSales, totalRevenue, totalItems, products]);
 
   const sizeStats = useMemo(() => {
     const stats: Record<Size, { qty: number; revenue: number }> = {
@@ -262,6 +401,211 @@ export default function Reports() {
           <div className="mt-4 pt-4 border-t border-slate-100 text-sm text-slate-500">
             毛利率 {totalRevenue > 0 ? ((totalProfit / totalRevenue) * 100).toFixed(1) : "0"}%
           </div>
+        </div>
+      </div>
+
+      <div className="card border-primary-100 bg-gradient-to-br from-primary-50/50 to-white">
+        <h3 className="font-semibold text-slate-800 text-lg mb-5 flex items-center gap-2">
+          <GitCompare className="w-5 h-5 text-primary-600" />
+          月度对比分析
+          <span className="ml-auto text-xs text-slate-400 font-normal">
+            {formatMonthKey(selectedMonth)} vs {formatMonthKey(prevMonthKey)}
+          </span>
+        </h3>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-5 mb-6">
+          <div className="p-4 rounded-xl bg-white border border-slate-200">
+            <div className="flex items-center justify-between mb-3">
+              <div className="text-sm text-slate-500">销售额对比</div>
+              <div
+                className={cn(
+                  "inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full text-xs font-bold",
+                  monthComparison.revenueDiff > 0 && "bg-emerald-100 text-emerald-700",
+                  monthComparison.revenueDiff < 0 && "bg-red-100 text-red-700",
+                  monthComparison.revenueDiff === 0 && "bg-slate-100 text-slate-500"
+                )}
+              >
+                {monthComparison.revenueDiff > 0 ? (
+                  <ArrowUpRight className="w-3 h-3" />
+                ) : monthComparison.revenueDiff < 0 ? (
+                  <ArrowDownRight className="w-3 h-3" />
+                ) : (
+                  <Minus className="w-3 h-3" />
+                )}
+                {monthComparison.revenueDiff > 0 ? "+" : ""}
+                {monthComparison.revenuePercent}%
+              </div>
+            </div>
+            <div className="flex items-end gap-4">
+              <div>
+                <div className="text-xs text-slate-400 mb-0.5">上月</div>
+                <div className="text-xl font-bold text-slate-400 line-through">
+                  {formatPrice(monthComparison.prevMonthRevenue)}
+                </div>
+              </div>
+              <div className="text-2xl font-bold text-slate-300">→</div>
+              <div>
+                <div className="text-xs text-primary-600 mb-0.5">本月</div>
+                <div className="text-2xl font-bold text-primary-700">
+                  {formatPrice(monthComparison.thisMonthRevenue)}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div className="p-4 rounded-xl bg-white border border-slate-200">
+            <div className="flex items-center justify-between mb-3">
+              <div className="text-sm text-slate-500">售出件数对比</div>
+              <div
+                className={cn(
+                  "inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full text-xs font-bold",
+                  monthComparison.itemsDiff > 0 && "bg-emerald-100 text-emerald-700",
+                  monthComparison.itemsDiff < 0 && "bg-red-100 text-red-700",
+                  monthComparison.itemsDiff === 0 && "bg-slate-100 text-slate-500"
+                )}
+              >
+                {monthComparison.itemsDiff > 0 ? (
+                  <ArrowUpRight className="w-3 h-3" />
+                ) : monthComparison.itemsDiff < 0 ? (
+                  <ArrowDownRight className="w-3 h-3" />
+                ) : (
+                  <Minus className="w-3 h-3" />
+                )}
+                {monthComparison.itemsDiff > 0 ? "+" : ""}
+                {monthComparison.itemsPercent}%
+              </div>
+            </div>
+            <div className="flex items-end gap-4">
+              <div>
+                <div className="text-xs text-slate-400 mb-0.5">上月</div>
+                <div className="text-xl font-bold text-slate-400 line-through">
+                  {monthComparison.prevMonthItems} 件
+                </div>
+              </div>
+              <div className="text-2xl font-bold text-slate-300">→</div>
+              <div>
+                <div className="text-xs text-primary-600 mb-0.5">本月</div>
+                <div className="text-2xl font-bold text-primary-700">
+                  {monthComparison.thisMonthItems} 件
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div className="mb-6">
+          <div className="text-sm font-medium text-slate-700 mb-3">品类销量变化</div>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            {monthComparison.categoryTrends.map((c) => (
+              <div
+                key={c.category}
+                className="p-3 rounded-xl bg-white border border-slate-200 text-center"
+              >
+                <span className={`badge ${getCategoryColor(c.category)} !text-[11px] mb-2`}>
+                  {c.category}
+                </span>
+                <div className="mt-2">
+                  <div
+                    className={cn(
+                      "text-xl font-bold flex items-center justify-center gap-0.5",
+                      c.diff > 0 && "text-emerald-600",
+                      c.diff < 0 && "text-red-600",
+                      c.diff === 0 && "text-slate-400"
+                    )}
+                  >
+                    {c.diff > 0 ? (
+                      <ArrowUpRight className="w-4 h-4" />
+                    ) : c.diff < 0 ? (
+                      <ArrowDownRight className="w-4 h-4" />
+                    ) : (
+                      <Minus className="w-4 h-4" />
+                    )}
+                    {c.diff > 0 ? "+" : ""}
+                    {c.diff}
+                  </div>
+                  <div className="text-xs text-slate-400 mt-0.5">
+                    {c.prevMonthQty} → {c.thisMonthQty}
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        <div>
+          <div className="text-sm font-medium text-slate-700 mb-3">
+            款式销量变化 Top 10（按变动幅度排序）
+          </div>
+          {monthComparison.productTrends.every(
+            (t) => t.trend === "flat" && t.thisMonthQty === 0 && t.prevMonthQty === 0
+          ) ? (
+            <div className="text-center py-8 text-slate-400 bg-white rounded-xl border border-dashed border-slate-200">
+              <GitCompare className="w-10 h-10 mx-auto mb-2 opacity-50" />
+              <p className="text-sm">两个月均无销售数据</p>
+            </div>
+          ) : (
+            <div className="space-y-2">
+              {monthComparison.productTrends.map((p, idx) => (
+                <div
+                  key={p.productId}
+                  className="p-3 rounded-xl bg-white border border-slate-200 hover:border-slate-300 transition-colors animate-fade-in"
+                  style={{ animationDelay: `${idx * 30}ms` }}
+                >
+                  <div className="flex items-center gap-3">
+                    <span
+                      className={cn(
+                        "w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold flex-shrink-0",
+                        p.trend === "up" && "bg-emerald-100 text-emerald-700",
+                        p.trend === "down" && "bg-red-100 text-red-700",
+                        p.trend === "new" && "bg-blue-100 text-blue-700",
+                        p.trend === "dropped" && "bg-slate-100 text-slate-500",
+                        p.trend === "flat" && "bg-slate-100 text-slate-400"
+                      )}
+                    >
+                      {p.trend === "up" && <ArrowUpRight className="w-4 h-4" />}
+                      {p.trend === "down" && <ArrowDownRight className="w-4 h-4" />}
+                      {p.trend === "new" && "新"}
+                      {p.trend === "dropped" && "停"}
+                      {p.trend === "flat" && <Minus className="w-4 h-4" />}
+                    </span>
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="font-medium text-slate-800 truncate">{p.name}</span>
+                        <span className={`badge ${getCategoryColor(p.category)} !text-[10px]`}>
+                          {p.category}
+                        </span>
+                      </div>
+                      <div className="text-xs font-mono text-slate-400">{p.sku}</div>
+                    </div>
+                    <div className="text-right flex-shrink-0">
+                      <div
+                        className={cn(
+                          "font-bold flex items-center justify-end gap-0.5",
+                          p.trend === "up" && "text-emerald-600",
+                          p.trend === "down" && "text-red-600",
+                          p.trend === "new" && "text-blue-600",
+                          p.trend === "dropped" && "text-slate-500",
+                          p.trend === "flat" && "text-slate-400"
+                        )}
+                      >
+                        {p.trend === "up" && "+"}
+                        {p.trend !== "flat" && p.trend !== "new" && p.trend !== "dropped" && p.diff}
+                        {p.trend === "new" && `+${p.thisMonthQty}`}
+                        {p.trend === "dropped" && `-${p.prevMonthQty}`}
+                        {p.trend === "flat" && "0"}
+                        <span className="text-xs ml-1">
+                          ({p.trend === "new" ? "新上架" : p.trend === "dropped" ? "本月停售" : `${p.diffPercent}%`})
+                        </span>
+                      </div>
+                      <div className="text-xs text-slate-400 mt-0.5">
+                        {p.prevMonthQty} → {p.thisMonthQty} 件
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       </div>
 

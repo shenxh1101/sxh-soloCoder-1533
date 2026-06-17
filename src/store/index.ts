@@ -1,6 +1,13 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
-import { Product, SaleRecord, InventoryRecord, PendingInventoryItem } from "@/types";
+import {
+  Product,
+  SaleRecord,
+  InventoryRecord,
+  PendingInventoryItem,
+  StockAdjustmentRecord,
+  StockAdjustmentSource,
+} from "@/types";
 import { generateSeedProducts } from "@/data/seedData";
 
 export type AddInventoryResult =
@@ -12,6 +19,7 @@ interface StoreState {
   products: Product[];
   sales: SaleRecord[];
   inventoryRecords: InventoryRecord[];
+  stockAdjustments: StockAdjustmentRecord[];
   pendingInventory: PendingInventoryItem[];
   currentBatchId: string | null;
 
@@ -19,6 +27,7 @@ interface StoreState {
   updateProduct: (id: string, updates: Partial<Product>) => void;
   deleteProduct: (id: string) => void;
   getProductBySku: (sku: string) => Product | undefined;
+  getStockHistoryByProductId: (productId: string) => StockAdjustmentRecord[];
 
   recordSale: (productId: string, quantity?: number) => boolean;
   cancelSale: (saleId: string) => void;
@@ -27,7 +36,7 @@ interface StoreState {
 
   startInventory: () => string;
   addInventoryItem: (sku: string) => AddInventoryResult;
-  updatePendingActualStock: (productId: string, actualStock: number) => void;
+  updatePendingActualStock: (productId: string, actualStock: number | null) => void;
   removePendingItem: (productId: string) => void;
   confirmInventory: () => InventoryRecord[];
   cancelInventory: () => void;
@@ -57,21 +66,68 @@ export const useStore = create<StoreState>()(
       products: generateSeedProducts(),
       sales: [],
       inventoryRecords: [],
+      stockAdjustments: [],
       pendingInventory: [],
       currentBatchId: null,
 
-      addProduct: (product) =>
-        set((state) => ({
-          products: [
-            ...state.products,
-            { ...product, id: generateId(), createdAt: new Date().toISOString() },
-          ],
-        })),
+      getStockHistoryByProductId: (productId) =>
+        get().stockAdjustments.filter((a) => a.productId === productId),
 
-      updateProduct: (id, updates) =>
+      addProduct: (product) => {
+        const newProduct: Product = {
+          ...product,
+          id: generateId(),
+          createdAt: new Date().toISOString(),
+        };
+        const adjustment: StockAdjustmentRecord = {
+          id: generateId(),
+          productId: newProduct.id,
+          sku: newProduct.sku,
+          name: newProduct.name,
+          source: "product_create",
+          sourceDesc: "创建商品，初始库存",
+          beforeStock: 0,
+          afterStock: newProduct.stock,
+          change: newProduct.stock,
+          createdAt: new Date().toISOString(),
+        };
         set((state) => ({
-          products: state.products.map((p) => (p.id === id ? { ...p, ...updates } : p)),
-        })),
+          products: [...state.products, newProduct],
+          stockAdjustments: [adjustment, ...state.stockAdjustments],
+        }));
+      },
+
+      updateProduct: (id, updates) => {
+        const state = get();
+        const product = state.products.find((p) => p.id === id);
+        if (!product) return;
+
+        const stockChanged =
+          updates.stock !== undefined && updates.stock !== product.stock;
+
+        const adjustments: StockAdjustmentRecord[] = [];
+        if (stockChanged) {
+          const oldStock = product.stock;
+          const newStock = updates.stock!;
+          adjustments.push({
+            id: generateId(),
+            productId: id,
+            sku: product.sku,
+            name: product.name,
+            source: "product_update",
+            sourceDesc: "商品管理中修改库存",
+            beforeStock: oldStock,
+            afterStock: newStock,
+            change: newStock - oldStock,
+            createdAt: new Date().toISOString(),
+          });
+        }
+
+        set((s) => ({
+          products: s.products.map((p) => (p.id === id ? { ...p, ...updates } : p)),
+          stockAdjustments: [...adjustments, ...s.stockAdjustments],
+        }));
+      },
 
       deleteProduct: (id) =>
         set((state) => ({
@@ -97,11 +153,26 @@ export const useStore = create<StoreState>()(
           soldAt: new Date().toISOString(),
         };
 
+        const adjustment: StockAdjustmentRecord = {
+          id: generateId(),
+          productId: product.id,
+          sku: product.sku,
+          name: product.name,
+          source: "sale",
+          sourceDesc: `销售 ${quantity} 件`,
+          beforeStock: product.stock,
+          afterStock: product.stock - quantity,
+          change: -quantity,
+          createdAt: new Date().toISOString(),
+          referenceId: sale.id,
+        };
+
         set((s) => ({
           products: s.products.map((p) =>
             p.id === productId ? { ...p, stock: p.stock - quantity } : p
           ),
           sales: [sale, ...s.sales],
+          stockAdjustments: [adjustment, ...s.stockAdjustments],
         }));
 
         return true;
@@ -112,11 +183,27 @@ export const useStore = create<StoreState>()(
         const sale = state.sales.find((s) => s.id === saleId);
         if (!sale) return;
 
+        const product = state.products.find((p) => p.id === sale.productId);
+        const adjustment: StockAdjustmentRecord = {
+          id: generateId(),
+          productId: sale.productId,
+          sku: sale.sku,
+          name: sale.name,
+          source: "sale_cancel",
+          sourceDesc: `撤销销售，退回 ${sale.quantity} 件`,
+          beforeStock: product?.stock ?? 0,
+          afterStock: (product?.stock ?? 0) + sale.quantity,
+          change: sale.quantity,
+          createdAt: new Date().toISOString(),
+          referenceId: saleId,
+        };
+
         set((s) => ({
           products: s.products.map((p) =>
             p.id === sale.productId ? { ...p, stock: p.stock + sale.quantity } : p
           ),
           sales: s.sales.filter((x) => x.id !== saleId),
+          stockAdjustments: [adjustment, ...s.stockAdjustments],
         }));
       },
 
@@ -190,6 +277,27 @@ export const useStore = create<StoreState>()(
             batchId,
           }));
 
+        const adjustments: StockAdjustmentRecord[] = records
+          .filter((r) => r.diff !== 0)
+          .map((r) => {
+            const pi = state.pendingInventory.find((p) => p.productId === r.productId)!;
+            const diffText =
+              r.diff > 0 ? `盘盈 +${r.diff} 件` : `盘亏 ${r.diff} 件`;
+            return {
+              id: generateId(),
+              productId: r.productId,
+              sku: r.sku,
+              name: pi.name,
+              source: "inventory" as StockAdjustmentSource,
+              sourceDesc: `盘点调整（批次 ${batchId}）：${diffText}`,
+              beforeStock: r.systemStock,
+              afterStock: r.actualStock,
+              change: r.diff,
+              createdAt: now,
+              referenceId: batchId,
+            };
+          });
+
         const updatedProducts = state.products.map((p) => {
           const record = records.find((r) => r.productId === p.id);
           if (record) {
@@ -201,6 +309,7 @@ export const useStore = create<StoreState>()(
         set({
           products: updatedProducts,
           inventoryRecords: [...records, ...state.inventoryRecords],
+          stockAdjustments: [...adjustments, ...state.stockAdjustments],
           pendingInventory: [],
           currentBatchId: null,
         });

@@ -168,6 +168,8 @@ export default function Inventory() {
     );
   };
 
+  const unfilledItems = pendingInventory.filter((p) => p.actualStock === null);
+
   const handleConfirmAll = () => {
     if (filledCount === 0) {
       showToastMsg("请先填写至少一个实际库存！", "error");
@@ -503,7 +505,7 @@ export default function Inventory() {
                         onChange={(e) =>
                           updatePendingActualStock(
                             item.productId,
-                            e.target.value === "" ? 0 : parseInt(e.target.value)
+                            e.target.value === "" ? null : parseInt(e.target.value)
                           )
                         }
                         className={cn(
@@ -714,6 +716,33 @@ export default function Inventory() {
         <div className="space-y-4">
           <p className="text-slate-600">确认完成本次盘点？系统将自动把库存调整为实际清点数量。</p>
 
+          {unfilledItems.length > 0 && (
+            <div className="p-4 rounded-xl bg-accent-50 border border-accent-200">
+              <div className="flex items-start gap-2">
+                <AlertTriangle className="w-5 h-5 text-accent-600 flex-shrink-0 mt-0.5" />
+                <div>
+                  <div className="font-semibold text-accent-800 mb-2">
+                    ⚠️ 还有 {unfilledItems.length} 个款号未填写实际库存
+                  </div>
+                  <div className="text-sm text-accent-700 space-y-1 max-h-48 overflow-y-auto">
+                    {unfilledItems.map((item) => (
+                      <div key={item.productId} className="flex items-center gap-2">
+                        <span className="font-mono text-xs bg-accent-200 text-accent-800 px-1.5 py-0.5 rounded">
+                          {item.sku}
+                        </span>
+                        <span>{item.name}</span>
+                        <span className={`badge ${getSizeColor(item.size)} !py-0`}>{item.size}</span>
+                      </div>
+                    ))}
+                  </div>
+                  <p className="text-xs text-accent-600 mt-2">
+                    这些款号将不会参与本次盘点，库存不会被修改。如需包含请先填写实际库存。
+                  </p>
+                </div>
+              </div>
+            </div>
+          )}
+
           <div className="grid grid-cols-3 gap-3">
             <div className="p-4 rounded-xl bg-slate-50 text-center">
               <div className="text-xs text-slate-500">已录入项</div>
@@ -746,7 +775,7 @@ export default function Inventory() {
               再检查一下
             </button>
             <button onClick={doConfirm} className="btn-primary">
-              确认完成
+              {unfilledItems.length > 0 ? "忽略未填写，确认完成" : "确认完成"}
             </button>
           </div>
         </div>
