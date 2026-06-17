@@ -1,0 +1,473 @@
+import { useMemo } from "react";
+import {
+  BarChart3,
+  Trophy,
+  Ruler,
+  Layers,
+  AlertTriangle,
+  TrendingDown,
+  TrendingUp,
+  Package,
+  Calendar,
+} from "lucide-react";
+import { useStore } from "@/store";
+import PageHeader from "@/components/PageHeader";
+import { CATEGORIES, SIZES, Size, Category } from "@/types";
+import { formatPrice, getCategoryColor, getSizeColor } from "@/lib/utils";
+
+export default function Reports() {
+  const { products, getMonthSales, sales, inventoryRecords } = useStore();
+  const monthSales = getMonthSales();
+
+  const totalRevenue = monthSales.reduce((sum, s) => sum + s.price * s.quantity, 0);
+  const totalItems = monthSales.reduce((sum, s) => sum + s.quantity, 0);
+  const totalProfit = monthSales.reduce((sum, s) => {
+    const product = products.find((p) => p.id === s.productId);
+    return sum + (s.price - (product?.costPrice || 0)) * s.quantity;
+  }, 0);
+
+  const topProducts = useMemo(() => {
+    const map = new Map<
+      string,
+      { name: string; sku: string; category: Category; qty: number; revenue: number }
+    >();
+    sales.forEach((s) => {
+      const key = s.productId;
+      const existing = map.get(key);
+      if (existing) {
+        existing.qty += s.quantity;
+        existing.revenue += s.price * s.quantity;
+      } else {
+        const p = products.find((x) => x.id === s.productId);
+        map.set(key, {
+          name: s.name,
+          sku: s.sku,
+          category: (p?.category || "T恤") as Category,
+          qty: s.quantity,
+          revenue: s.price * s.quantity,
+        });
+      }
+    });
+    return Array.from(map.values()).sort((a, b) => b.qty - a.qty).slice(0, 10);
+  }, [sales, products]);
+
+  const maxQty = topProducts[0]?.qty || 1;
+
+  const sizeStats = useMemo(() => {
+    const stats: Record<Size, { qty: number; revenue: number }> = {
+      S: { qty: 0, revenue: 0 },
+      M: { qty: 0, revenue: 0 },
+      L: { qty: 0, revenue: 0 },
+      XL: { qty: 0, revenue: 0 },
+    };
+    sales.forEach((s) => {
+      if (stats[s.size]) {
+        stats[s.size].qty += s.quantity;
+        stats[s.size].revenue += s.price * s.quantity;
+      }
+    });
+    const totalQty = Object.values(stats).reduce((sum, v) => sum + v.qty, 0);
+    return SIZES.map((s) => ({
+      size: s,
+      ...stats[s],
+      percent: totalQty > 0 ? (stats[s].qty / totalQty) * 100 : 0,
+    }));
+  }, [sales]);
+
+  const categoryStats = useMemo(() => {
+    const stats: Record<string, { qty: number; revenue: number }> = {};
+    CATEGORIES.forEach((c) => (stats[c] = { qty: 0, revenue: 0 }));
+    sales.forEach((s) => {
+      const p = products.find((x) => x.id === s.productId);
+      const cat = (p?.category || "T恤") as string;
+      if (stats[cat]) {
+        stats[cat].qty += s.quantity;
+        stats[cat].revenue += s.price * s.quantity;
+      }
+    });
+    const max = Math.max(...Object.values(stats).map((v) => v.qty), 1);
+    return CATEGORIES.map((c) => ({
+      category: c,
+      ...stats[c],
+      heightPercent: (stats[c].qty / max) * 100,
+    }));
+  }, [sales, products]);
+
+  const recentInventoryDiffs = useMemo(() => {
+    return inventoryRecords
+      .filter((r) => r.diff !== 0)
+      .slice(0, 8)
+      .map((r) => {
+        const p = products.find((x) => x.id === r.productId);
+        return { ...r, name: p?.name || "未知商品" };
+      });
+  }, [inventoryRecords, products]);
+
+  const lowStockProducts = products.filter((p) => p.stock <= 5).sort((a, b) => a.stock - b.stock);
+
+  const pieColors: Record<Size, string> = {
+    S: "#10b981",
+    M: "#3b82f6",
+    L: "#8b5cf6",
+    XL: "#f59e0b",
+  };
+  const totalSizeQty = sizeStats.reduce((sum, s) => sum + s.qty, 0);
+  let cumulativePercent = 0;
+  const pieSegments = sizeStats.map((s) => {
+    const startAngle = (cumulativePercent / 100) * 360;
+    cumulativePercent += s.percent;
+    const endAngle = (cumulativePercent / 100) * 360;
+    return { ...s, startAngle, endAngle, color: pieColors[s.size] };
+  });
+
+  return (
+    <div className="space-y-6">
+      <PageHeader
+        icon={BarChart3}
+        title="统计报表"
+        subtitle="查看销售趋势、库存分析与盘点差异"
+        actions={
+          <div className="inline-flex items-center gap-2 px-4 py-2 bg-white border border-slate-200 rounded-lg text-sm text-slate-600">
+            <Calendar className="w-4 h-4" />
+            本月统计
+          </div>
+        }
+      />
+
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-5">
+        <div className="card !p-5 relative overflow-hidden">
+          <div className="absolute top-0 right-0 w-24 h-24 bg-gradient-to-br from-emerald-400/20 to-transparent rounded-bl-full" />
+          <div className="relative flex items-start justify-between">
+            <div>
+              <div className="text-sm text-slate-500 mb-1">本月销售额</div>
+              <div className="text-3xl font-bold text-slate-800">{formatPrice(totalRevenue)}</div>
+            </div>
+            <div className="w-12 h-12 rounded-xl bg-gradient-to-br from-emerald-400 to-emerald-600 flex items-center justify-center shadow-md">
+              <Trophy className="w-6 h-6 text-white" />
+            </div>
+          </div>
+          <div className="mt-4 pt-4 border-t border-slate-100 text-sm text-slate-500">
+            共 {monthSales.length} 笔订单
+          </div>
+        </div>
+
+        <div className="card !p-5 relative overflow-hidden">
+          <div className="absolute top-0 right-0 w-24 h-24 bg-gradient-to-br from-primary-400/20 to-transparent rounded-bl-full" />
+          <div className="relative flex items-start justify-between">
+            <div>
+              <div className="text-sm text-slate-500 mb-1">售出件数</div>
+              <div className="text-3xl font-bold text-slate-800">{totalItems}</div>
+            </div>
+            <div className="w-12 h-12 rounded-xl bg-gradient-to-br from-primary-500 to-primary-700 flex items-center justify-center shadow-md">
+              <Package className="w-6 h-6 text-white" />
+            </div>
+          </div>
+          <div className="mt-4 pt-4 border-t border-slate-100 text-sm text-slate-500">
+            均价 {totalItems > 0 ? formatPrice(totalRevenue / totalItems) : "-"}
+          </div>
+        </div>
+
+        <div className="card !p-5 relative overflow-hidden">
+          <div className="absolute top-0 right-0 w-24 h-24 bg-gradient-to-br from-accent-400/20 to-transparent rounded-bl-full" />
+          <div className="relative flex items-start justify-between">
+            <div>
+              <div className="text-sm text-slate-500 mb-1">预估毛利</div>
+              <div className="text-3xl font-bold text-slate-800">{formatPrice(totalProfit)}</div>
+            </div>
+            <div className="w-12 h-12 rounded-xl bg-gradient-to-br from-accent-500 to-accent-600 flex items-center justify-center shadow-md">
+              <TrendingUp className="w-6 h-6 text-white" />
+            </div>
+          </div>
+          <div className="mt-4 pt-4 border-t border-slate-100 text-sm text-slate-500">
+            毛利率 {totalRevenue > 0 ? ((totalProfit / totalRevenue) * 100).toFixed(1) : "0"}%
+          </div>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <div className="card">
+          <h3 className="font-semibold text-slate-800 text-lg mb-5 flex items-center gap-2">
+            <Trophy className="w-5 h-5 text-accent-500" />
+            销售排行榜 Top 10
+          </h3>
+          {topProducts.length === 0 ? (
+            <div className="text-center py-16 text-slate-400">
+              <Trophy className="w-12 h-12 mx-auto mb-3 opacity-50" />
+              <p>暂无销售数据</p>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {topProducts.map((p, idx) => (
+                <div
+                  key={p.sku}
+                  className="animate-slide-up"
+                  style={{ animationDelay: `${idx * 50}ms` }}
+                >
+                  <div className="flex items-center gap-3 mb-1.5">
+                    <span
+                      className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold flex-shrink-0 ${
+                        idx === 0
+                          ? "bg-gradient-to-br from-yellow-400 to-yellow-600 text-white shadow"
+                          : idx === 1
+                          ? "bg-gradient-to-br from-slate-300 to-slate-500 text-white"
+                          : idx === 2
+                          ? "bg-gradient-to-br from-orange-400 to-orange-600 text-white"
+                          : "bg-slate-100 text-slate-500"
+                      }`}
+                    >
+                      {idx + 1}
+                    </span>
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="font-medium text-slate-800 truncate">{p.name}</span>
+                        <span className={`badge ${getCategoryColor(p.category)} !text-[10px]`}>
+                          {p.category}
+                        </span>
+                      </div>
+                      <div className="text-xs font-mono text-slate-400">{p.sku}</div>
+                    </div>
+                    <div className="text-right flex-shrink-0">
+                      <div className="font-bold text-primary-600">{p.qty} 件</div>
+                      <div className="text-xs text-slate-500">{formatPrice(p.revenue)}</div>
+                    </div>
+                  </div>
+                  <div className="ml-10 h-2 bg-slate-100 rounded-full overflow-hidden">
+                    <div
+                      className="h-full bg-gradient-to-r from-primary-500 to-primary-700 rounded-full transition-all duration-700"
+                      style={{ width: `${(p.qty / maxQty) * 100}%` }}
+                    />
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div className="grid grid-cols-1 gap-6">
+          <div className="card">
+            <h3 className="font-semibold text-slate-800 text-lg mb-5 flex items-center gap-2">
+              <Ruler className="w-5 h-5 text-purple-500" />
+              尺码销售分布
+            </h3>
+            {totalSizeQty === 0 ? (
+              <div className="text-center py-10 text-slate-400">
+                <Ruler className="w-10 h-10 mx-auto mb-2 opacity-50" />
+                <p className="text-sm">暂无尺码数据</p>
+              </div>
+            ) : (
+              <div className="flex items-center gap-6">
+                <div className="w-36 h-36 flex-shrink-0 relative">
+                  <svg viewBox="0 0 100 100" className="w-full h-full -rotate-90">
+                    {pieSegments.map((seg, i) => {
+                      if (seg.qty === 0) return null;
+                      const startRad = (seg.startAngle * Math.PI) / 180;
+                      const endRad = (seg.endAngle * Math.PI) / 180;
+                      const x1 = 50 + 40 * Math.cos(startRad);
+                      const y1 = 50 + 40 * Math.sin(startRad);
+                      const x2 = 50 + 40 * Math.cos(endRad);
+                      const y2 = 50 + 40 * Math.sin(endRad);
+                      const largeArc = seg.percent > 50 ? 1 : 0;
+                      return (
+                        <path
+                          key={i}
+                          d={`M 50 50 L ${x1} ${y1} A 40 40 0 ${largeArc} 1 ${x2} ${y2} Z`}
+                          fill={seg.color}
+                          className="transition-all duration-500 hover:opacity-80"
+                        />
+                      );
+                    })}
+                    <circle cx="50" cy="50" r="22" fill="white" />
+                  </svg>
+                  <div className="absolute inset-0 flex flex-col items-center justify-center">
+                    <div className="text-2xl font-bold text-slate-800">{totalSizeQty}</div>
+                    <div className="text-[10px] text-slate-500">总件数</div>
+                  </div>
+                </div>
+                <div className="flex-1 space-y-2.5">
+                  {sizeStats.map((s) => (
+                    <div key={s.size} className="flex items-center gap-3">
+                      <span
+                        className={`badge ${getSizeColor(s.size)}`}
+                      >
+                        {s.size}
+                      </span>
+                      <div className="flex-1 h-2 bg-slate-100 rounded-full overflow-hidden">
+                        <div
+                          className="h-full rounded-full transition-all duration-700"
+                          style={{
+                            width: `${s.percent}%`,
+                            backgroundColor: pieColors[s.size],
+                          }}
+                        />
+                      </div>
+                      <span className="text-sm font-semibold text-slate-700 w-14 text-right">
+                        {s.qty}件
+                      </span>
+                      <span className="text-xs text-slate-400 w-12 text-right">
+                        {s.percent.toFixed(0)}%
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div className="card">
+            <h3 className="font-semibold text-slate-800 text-lg mb-5 flex items-center gap-2">
+              <Layers className="w-5 h-5 text-blue-500" />
+              品类销量对比
+            </h3>
+            <div className="flex items-end justify-around gap-4 h-40 px-2">
+              {categoryStats.map((c) => (
+                <div key={c.category} className="flex-1 flex flex-col items-center gap-2">
+                  <div className="text-xs font-bold text-slate-700">{c.qty}</div>
+                  <div
+                    className="w-full rounded-t-xl transition-all duration-700 relative group"
+                    style={{
+                      height: `${Math.max(c.heightPercent, 2)}%`,
+                      minHeight: c.qty > 0 ? "8px" : "2px",
+                      background:
+                        c.category === "T恤"
+                          ? "linear-gradient(to top, #3b82f6, #60a5fa)"
+                          : c.category === "牛仔裤"
+                          ? "linear-gradient(to top, #6366f1, #818cf8)"
+                          : c.category === "外套"
+                          ? "linear-gradient(to top, #f59e0b, #fbbf24)"
+                          : "linear-gradient(to top, #ec4899, #f472b6)",
+                    }}
+                  >
+                    <div className="absolute -top-8 left-1/2 -translate-x-1/2 bg-slate-800 text-white text-[10px] px-2 py-1 rounded opacity-0 group-hover:opacity-100 transition-opacity whitespace-nowrap">
+                      {formatPrice(c.revenue)}
+                    </div>
+                  </div>
+                  <span className={`badge ${getCategoryColor(c.category)} !text-[11px]`}>
+                    {c.category}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        {lowStockProducts.length > 0 && (
+          <div className="card border-red-200 bg-red-50/30">
+            <h3 className="font-semibold text-slate-800 text-lg mb-4 flex items-center gap-2">
+              <AlertTriangle className="w-5 h-5 text-red-500" />
+              库存预警（不足5件）
+            </h3>
+            <div className="space-y-2 max-h-72 overflow-y-auto pr-2">
+              {lowStockProducts.map((p, idx) => (
+                <div
+                  key={p.id}
+                  className="flex items-center justify-between p-3 bg-white rounded-xl border border-red-100 animate-fade-in"
+                  style={{ animationDelay: `${idx * 30}ms` }}
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="font-medium text-slate-800 truncate">{p.name}</span>
+                      <span className={`badge ${getSizeColor(p.size)} !text-[10px]`}>
+                        {p.size}
+                      </span>
+                    </div>
+                    <div className="text-xs font-mono text-slate-400">{p.sku}</div>
+                  </div>
+                  <div className="flex items-center gap-2 flex-shrink-0">
+                    <span className="text-sm text-slate-500">剩余</span>
+                    <span
+                      className={`text-xl font-bold px-3 py-1 rounded-lg ${
+                        p.stock === 0
+                          ? "bg-red-100 text-red-700"
+                          : "bg-accent-100 text-accent-700"
+                      }`}
+                    >
+                      {p.stock}
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        <div className="card">
+          <h3 className="font-semibold text-slate-800 text-lg mb-4 flex items-center gap-2">
+            <TrendingDown className="w-5 h-5 text-rose-500" />
+            最近盘点差异
+          </h3>
+          {recentInventoryDiffs.length === 0 ? (
+            <div className="text-center py-12 text-slate-400">
+              <CheckCircle2_alt />
+              <p>暂无盘点差异记录</p>
+              <p className="text-xs mt-1">完成盘点后会在此显示差异情况</p>
+            </div>
+          ) : (
+            <div className="space-y-2 max-h-72 overflow-y-auto pr-2">
+              {recentInventoryDiffs.map((r, idx) => {
+                const isOver = r.diff > 0;
+                return (
+                  <div
+                    key={r.id}
+                    className={`flex items-center justify-between p-3 rounded-xl border animate-fade-in ${
+                      isOver
+                        ? "bg-emerald-50 border-emerald-100"
+                        : "bg-red-50 border-red-100"
+                    }`}
+                    style={{ animationDelay: `${idx * 30}ms` }}
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="font-medium text-slate-800 truncate text-sm">{r.name}</div>
+                      <div className="flex items-center gap-2 mt-0.5 text-xs text-slate-500">
+                        <span className="font-mono">{r.sku}</span>
+                        <span>
+                          {r.systemStock} → {r.actualStock}
+                        </span>
+                      </div>
+                    </div>
+                    <div
+                      className={`text-lg font-bold px-3 py-1 rounded-lg flex items-center gap-1 ${
+                        isOver
+                          ? "bg-emerald-500 text-white"
+                          : "bg-red-500 text-white"
+                      }`}
+                    >
+                      {isOver ? (
+                        <TrendingUp className="w-4 h-4" />
+                      ) : (
+                        <TrendingDown className="w-4 h-4" />
+                      )}
+                      {isOver ? "+" : ""}
+                      {r.diff}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function CheckCircle2_alt() {
+  return (
+    <div className="flex flex-col items-center">
+      <svg
+        className="w-12 h-12 mx-auto mb-3 opacity-50 text-slate-300"
+        fill="none"
+        stroke="currentColor"
+        viewBox="0 0 24 24"
+      >
+        <path
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          strokeWidth={2}
+          d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"
+        />
+      </svg>
+    </div>
+  );
+}
